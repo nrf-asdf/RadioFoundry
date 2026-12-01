@@ -53,6 +53,7 @@ Every session that talked to the radio. Dumps and reads stay with the owner, out
 | 1 | 2026-12-01 | PC mode: `PROGRAM`, identity `02`, `END` | none | Identity (section 1). `END` restarts the radio; it is back on USB in about 10 s |
 | 2 | 2026-12-01 | PC-mode reads: 0x02F60000 and 0x02F80000 (2 KB each), the block markers, 0x02501000 and 0x02521000 | none | The calibration block and the factory record (hardware-anytone.md 4.4) |
 | 3 | 2026-12-01 | PC-mode read of 0x00000000–0x03000000 (48 MB, 16-byte reads, 32 min) | none | The stock codeplug backup; decoded with codeplug-stock-anytone.md: 7 zones, 42 channels, 9 contacts, all consistent |
+| 5 | 2026-12-01 | `pinprobe.py install`, the probe built with no USB pull-up pin (SHA-256 `cce89b99…25dec8`) | the probe, 4,828 bytes at 0x08004000 | Every frame and the end confirmed; the radio restarted. Then nothing: no USB device, a blank screen, no LED, also after a power cycle. Cause: the probe drove no pin, and the USB core needs the board to switch on the D+ pull-up. Next: the probe with `USB_PULLUP=PE2:1` (the AT-D578UV's pull-up pin; PE2 is an output of unknown role on the 868) |
 | 4 | 2026-12-01 | Update mode: `UPDATE`, identity `02` (`pinprobe.py update-id`) | none | Identity (section 1). An `UPDATE` sent in normal mode (session 4a) got no answer and changed nothing |
 
 ## 4. Pin map

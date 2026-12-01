@@ -22,6 +22,14 @@
 // The USB data pins (the core drives them) and SWD (kept for recovery): never touched by an operation
 #define FIXED_DENY_A	((1u << 11) | (1u << 12) | (1u << 13) | (1u << 14))
 
+// The USBD core has no D+ pull-up of its own: on a board that switches its pull-up with a GPIO, the host sees nothing
+// until that pin is driven. PP_PULLUP_PORT (0 = PA .. 4 = PE), PP_PULLUP_PIN and PP_PULLUP_LEVEL come from the make
+// command line (USB_PULLUP=PE2:1); none for a board whose pull-up is fixed. The pin is driven from the start and is
+// denied to every operation
+#if defined(PP_PULLUP_PORT) != defined(PP_PULLUP_PIN) || defined(PP_PULLUP_PORT) != defined(PP_PULLUP_LEVEL)
+#error "USB_PULLUP gives the port, the pin and the level together"
+#endif
+
 // Requests: 'P', length (u16 LE, op and payload), op, payload. Replies: 'p', length, status, payload
 enum { OP_INFO = 1, OP_SNAP = 2, OP_DENY = 3, OP_ALLOW = 4, OP_BATCH = 5, OP_RESET = 6 };
 enum { ST_OK = 0, ST_BAD = 1, ST_REFUSED = 2, ST_UNKNOWN = 3, ST_FULL = 4 };
@@ -179,13 +187,25 @@ static uint32_t pin_mode_get(unsigned p, unsigned pin)
 	return ctl >> ((pin & 7u) * 4u) & 0xFu;
 }
 
+static bool is_pullup(unsigned p, unsigned pin)
+{
+#ifdef PP_PULLUP_PORT
+	return p == PP_PULLUP_PORT && pin == PP_PULLUP_PIN;
+#else
+	(void)p;
+	(void)pin;
+	return false;
+#endif
+}
+
 // Every allowed pin that isn't allowed any more goes back to floating input
 static void release_unallowed(void)
 {
 	for (unsigned p = 0; p < PORTS; p++) {
 		for (unsigned pin = 0; pin < 16u; pin++) {
 			uint16_t bit = (uint16_t)(1u << pin);
-			if ((allow[p] & bit) == 0 && !(p == 0 && (FIXED_DENY_A & bit)) && pin_mode_get(p, pin) != 0x4u) {
+			if ((allow[p] & bit) == 0 && !(p == 0 && (FIXED_DENY_A & bit)) && !is_pullup(p, pin) &&
+			    pin_mode_get(p, pin) != 0x4u) {
 				pin_mode_raw(p, pin, 0x4u);
 			}
 		}
@@ -394,11 +414,23 @@ void Reset_Handler(void)
 	// JTAG off, SWD on: frees PA15, PB3 and PB4 (JTAG pins after a reset) and keeps a debugger's way in
 	AFIO_PCF0 = (AFIO_PCF0 & ~AFIO_PCF0_SWJ_MASK) | (2u << 24);
 	deny[0] = FIXED_DENY_A;
+#ifdef PP_PULLUP_PORT
+	_Static_assert(PP_PULLUP_PORT < PORTS && PP_PULLUP_PIN < 16, "USB_PULLUP names a pin past PE15");
+	deny[PP_PULLUP_PORT] |= 1u << PP_PULLUP_PIN;
+#endif
 	CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
 	DWT->CYCCNT = 0;
 	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 	make_serial();
 	(void)usb_start(false, serial);
+#ifdef PP_PULLUP_PORT
+	if (PP_PULLUP_LEVEL) {
+		gpio[PP_PULLUP_PORT]->BOP = 1u << PP_PULLUP_PIN;
+	} else {
+		gpio[PP_PULLUP_PORT]->BC = 1u << PP_PULLUP_PIN;
+	}
+	pin_mode_raw(PP_PULLUP_PORT, PP_PULLUP_PIN, 0x3u);	// push-pull output: the host sees the device now
+#endif
 
 	uint32_t last_rx = stub_ms();
 	for (;;) {

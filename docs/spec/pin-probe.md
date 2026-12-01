@@ -39,6 +39,7 @@ returns what it measured.
 
 | Part | Behavior |
 |---|---|
+| USB pull-up | The GD32F30x USB core has no D+ pull-up of its own. A board that switches its pull-up with a GPIO shows the host nothing until that pin is driven, so the one board fact the image takes is that pin and its level, at build time (`USB_PULLUP=PE2:1`). It is driven from the start and denied to every operation. A wrong guess only means the host sees nothing; the vendor update mode is still there |
 | Start | Every peripheral is reset (a DAC drives its pin whatever the GPIO mode), the core runs from the internal oscillator (60 MHz, no crystal assumed) and USB from IRC48M. Every GPIO is set to floating input, the state the MCU is in at every reset, except the USB data pins and the SWD pins (kept for recovery; JTAG is turned off, which frees its three other pins). No timer, DAC or ADC output is enabled |
 | Commands | Info (MCU ID code, flash size, unique ID); snapshot (every port's input levels); watch (report each input change); a batch of pin operations run in one request: set mode, drive high or low, read a port, wait microseconds |
 | Refusals | The image refuses to make a pin an output unless the host named it in the session's allow list first, and it refuses the pins on its deny list in every case (the transmit path, below) |
