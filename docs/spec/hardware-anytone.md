@@ -208,9 +208,33 @@ match the bands: four 81-byte tables (one value per MHz, 400–480 MHz) and four
 of each per TX power level. The TX power DAC value is taken from them. The radio settings are a 34-byte record
 with an A/B pair at 0x02501000 and 0x02521000.
 
-A port must read this calibration from the radio's own NAND and never overwrite it. If the vendor programming protocol
-addresses the NAND directly (the public flash-tool notes use 32-bit addresses in this range), the calibration can
-be read over USB before RadioFoundry is installed. Not yet confirmed.
+A port must read this calibration from the radio's own NAND and never overwrite it. The vendor programming protocol's
+read (`R`, [codeplug-stock-anytone.md](codeplug-stock-anytone.md) 1) reaches it, so the calibration can be read over
+USB before RadioFoundry is installed (measured on an AT-D878UVII Plus, below).
+
+**AT-D878UVII Plus** (measured 2026-12-01, PC mode, one radio: identity `D878UV2`, hardware byte 0, `V101`, stock
+firmware running):
+
+| Address | Finding |
+|---|---|
+| 0x02F60000 | The calibration block. Its last 16 bytes end in `55 55 AA AA` (valid). Layout below |
+| 0x02F80000 | **Not** a calibration fallback on this radio: a factory record, the model name `D878UV2` at 0x10, a 16-character serial at 0x30 and a date as text (`YYYY-M-D`) at 0x40, the rest zero. The block's markers are `AA AA 55 55` (obsolete) at 0x1FFF8 and `55 55 AA AA` (valid) at 0x1FFFC. Whether the read applied the block-pair rule here (and the record is physically at 0x02FA0000) is not known |
+| 0x02501000, 0x02521000 | Identical 64 bytes, which hold the APRS settings (tocall, callsign, path `WIDE1-1`), not the 868's 34-byte radio settings record |
+
+Calibration block layout (offsets from 0x02F60000; ranges not listed are 0xFF):
+
+| Offset | Bytes | Content |
+|---|---|---|
+| 0x000–0x035, 0x040–0x04E, 0x080–0x0A6, 0x0C0–0x0E6, 0x100–0x108 | small blocks | Not identified |
+| 0x140, 0x160, 0x180, 0x1A0 | 12 each | Three frequencies, 8 BCD digits in 10 Hz units, most significant first: 0x140 and 0x160 hold about 440.1, 400.2 and 479.9 MHz; 0x180 and 0x1A0 about 155.1, 136.2 and 173.9 MHz. Band edges and mid-band points of the calibration (I) |
+| 0x200, 0x280, 0x300, 0x380 | 121 each | One byte per MHz, 400–520 MHz (I, from the length); the values rise from table to table, so one table per TX power level (I) |
+| 0x400, 0x440, 0x480, 0x4C0 | 39 each | One byte per MHz, 136–174 MHz; one table per power level (I) |
+| 0x500 | 20 | Not identified |
+| 0x520 | 25 | Not identified |
+| 0x5C0 | 10 | Not identified |
+
+So the 878UVII's UHF tables are 121 bytes (the 868's are 81), and its layout differs from the 868's in the fallback.
+A reader must check the model before it takes a layout. (I) marks an inference from the bytes alone.
 
 ### 4.5 AT1846S setup
 
@@ -253,7 +277,8 @@ of this table is what the handhelds still need.
    and the hotspot voice bridge are possible.
 7. **Data types** that `DIGC_DATA_FRAME` accepts in layer 2 mode (CSBK, rate 1/2, 3/4, 1, UDT) and whether
    the chip filters any of them. (The vendor firmware uses easy mode for voice, 2.5.)
-10. **Calibration over USB**: whether the vendor programming protocol reads NAND addresses directly (4.4).
+10. **Calibration over USB**: answered for the 878UVII. The PC mode's `R` reads the calibration block (4.4). Still
+   open: the roles of its unidentified blocks, and the 868's and 578's layouts on a radio.
 8. **Read-out protection** on current production radios, and whether BOOT0 is reachable for recovery.
 9. **878UVII MCU**, and **the AT32F43x pin map** on late 578s.
 

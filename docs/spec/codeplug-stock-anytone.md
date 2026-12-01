@@ -9,7 +9,8 @@ therefore reads them before the install, through the radio's PC mode, and writes
 through RadioFoundry's CPS afterwards ([web-flasher.md](../dev/web-flasher.md), "Channels after an install"). Which
 radios have this layout: [feature-matrix.md](../feature-matrix.md) and each radio's hardware page.
 
-Everything here is untested on a radio. (I) marks an inferred value.
+Checked against one radio's PC-mode dump (2026-12-01; 7 zones, 42 channels, 9 contacts), section 5. The rest is
+untested on a radio. (I) marks an inferred value.
 
 Code: `site/static/js/codeplug/stock_anytone.js` (the tables), `site/static/js/flasher/anytone.js` (`AnytoneProgram`,
 the PC mode), `site/static/js/flasher/migrate.js` (`readAnytone`, `convertAnytone`), `tools/rfoundry/rfoundry/anytone.py`
@@ -125,7 +126,16 @@ with the same limits and notes:
 
 ## 5. Open
 
-- Every address, marker and bitmap polarity is untested; a dump of a real radio would confirm them.
+- Confirmed by one radio's dump, read with `R` from 0 to 0x03000000 and decoded with this page's tables: the PC
+  mode (`PROGRAM`, `R`, `END`; 16-byte reads at about 25 KB/s, so that range takes about 32 minutes), the zone
+  bitmap, names and member lists, the channel bitmap, the first half of the channel record (frequencies, offset
+  direction, type, name, color code, time slot, TX contact), the contact bitmap's polarity (set = free) and the
+  contact's call type, name and ID. Every zone member was a set channel bit and every set bit a zone member. Only
+  channels below 128 and contacts below 1000 were present, so the later pairs and the channel's second half were
+  not exercised.
+- Decoded but not yet compared with the radio's own screen: the CTCSS fields (two channels decode a TX tone, the
+  rest none) and the power field.
+- Untested: the radio ID, RX group list and scan list tables, the hidden zone bitmap.
 - Which radio ID is the default; the reader takes the one most channels use.
 - Bandwidth values 2 and 3; the squelch level and the channel's remaining bytes.
 - Names in GBK: converting Chinese names to the radio's character set.
