@@ -77,7 +77,9 @@ bool d878uv_diag_line(uint8_t i, char *buf, uint8_t len)
 	} else if (i == 2) {
 		static const char *const names[] = { "ok", "no_block", "bus", "no_app", "silent", "no_voice" };
 		uint8_t r = d878uv_modem_boot_result();
-		put(&o, "sct boot=");
+		put(&o, "rf at1846s=");
+		put_u(&o, d878uv_rf_ok());
+		put(&o, " sct boot=");
 		put(&o, d878uv_modem_booting() ? "running" : r < sizeof(names) / sizeof(names[0]) ? names[r] : "?");
 #endif
 	} else {

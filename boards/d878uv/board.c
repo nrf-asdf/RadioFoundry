@@ -81,6 +81,7 @@ const board_t board = {
 	.lock_label = "MENU",
 	.text_star_space = true,
 	.radio = &d878uv_radio,
+	.chip_reg = d878uv_chip_reg,
 	.power = &d878uv_power,
 #if CONFIG_USB
 	.host_port = &usb_cdc_stream,	// the debug link and CPS on the USB serial port

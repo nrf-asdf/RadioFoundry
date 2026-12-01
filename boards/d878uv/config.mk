@@ -13,6 +13,10 @@ BOARD_NO_PCM := y
 CONFIG_HOTSPOT ?= n
 CONFIG_SFR ?= n
 CONFIG_DMR_PRIVACY ?= n
+ifeq ($(CONFIG_DMR),n)
+# APRS has no way out without DMR here: its FM tone path isn't written (below)
+CONFIG_APRS ?= n
+endif
 ifeq ($(CONFIG_DMR),y)
 CONFIG_USB_NETWORK ?= n
 CONFIG_ZONE_SHARE ?= n

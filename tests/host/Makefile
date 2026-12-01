@@ -647,7 +647,7 @@ run-flash: codeplugTest codeplugNoCompactTest calCurveTest sqlRssiTest codeplugP
 .PHONY: run-flash
 
 # The AT1846S driver: frequency word, register cache and write sequences, on a fake bus
-TESTS   += at1846sTest subaudioTest
+TESTS   += at1846sTest at1846sRfbusTest subaudioTest
 
 SUBAUDIO := $(ROOT)/drivers/rf/subaudio/subaudio.c
 # The RF chips' register bus (drivers/rf/rfbus): every RF chip driver test links it
@@ -678,8 +678,13 @@ wx4818nTest: wx4818nTest.c $(ROOT)/drivers/rf/wx4818n/wx4818n.c $(ROOT)/drivers/
 		$(RFBUS) $(SUBAUDIO)
 
 run: run-rf
-run-rf: at1846sTest subaudioTest qa4818Test wx4818nTest
+# The AT1846S driver's bus on an rfbus_t, for boards that wire the chip to a 3-wire bus
+at1846sRfbusTest: at1846sRfbusTest.c $(ROOT)/drivers/rf/at1846s/at1846s_rfbus.c $(ROOT)/drivers/rf/at1846s/at1846s_rfbus.h
+	$(CC) $(CFLAGS) -Wshadow -o $@ at1846sRfbusTest.c $(ROOT)/drivers/rf/at1846s/at1846s_rfbus.c
+
+run-rf: at1846sTest at1846sRfbusTest subaudioTest qa4818Test wx4818nTest
 	./at1846sTest
+	./at1846sRfbusTest
 	./subaudioTest
 	./qa4818Test
 	./wx4818nTest

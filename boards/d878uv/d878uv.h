@@ -18,6 +18,16 @@ extern const hal_radio_t d878uv_radio;
 // bits as checked on the radio. A bench build can try others: make BOARD=d878uv D878UV_DEFS=-DD878UV_MADCTL_XOR=0xC8
 #ifndef D878UV_MADCTL_XOR
 #define D878UV_MADCTL_XOR	0x08u
+// --- Radio (radio_d878uv.c) ---
+// The speaker amplifier line's level that turns it on (PIN_SPK_MUTE): high, measured (low at idle is quiet, high plays).
+// The opposite of the family's other GD32 board, where the same pin mutes
+#ifndef D878UV_SPK_ON_LEVEL
+#define D878UV_SPK_ON_LEVEL	1
+#endif
+
+bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, bool write);	// chip 0: the AT1846S
+bool d878uv_rf_ok(void);	// the AT1846S answered its ID and took its init
+
 // --- DMR baseband (modem_d878uv.c) ---
 // CARRIER_READY's "ready" value: 1, or 2 when the RF chip's demodulated phase is reversed. To be found on the air; a
 // bench build can try the other: make BOARD=d878uv D878UV_DEFS=-DD878UV_CR_READY=2
