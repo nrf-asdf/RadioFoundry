@@ -57,6 +57,7 @@ Every session that talked to the radio. Dumps and reads stay with the owner, out
 | 5 | 2026-12-01 | `pinprobe.py install`, the probe built with no USB pull-up pin (SHA-256 `cce89b99…25dec8`) | the probe, 4,828 bytes at 0x08004000 | Every frame and the end confirmed; the radio restarted. Then nothing: no USB device, a blank screen, no LED, also after a power cycle. Cause: the probe drove no pin, and the USB core needs the board to switch on the D+ pull-up. Next: the probe with `USB_PULLUP=PE2:1` (the AT-D578UV's pull-up pin; PE2 is an output of unknown role on the 868) |
 | 6 | 2026-12-01 | `pinprobe.py install`, the probe with `USB_PULLUP=PE2:1` (SHA-256 `06b87641…8a2e91`) | the probe, 4,876 bytes at 0x08004000 | Enumerates as 1fc9:0094, serial = the MCU UID. `info`: section 1 |
 | 7 | 2026-12-01 | `spi-id` and `wire3-read` on the 868's pins, transmit path denied | none (pins only) | Section 4, steps 2 and 3 |
+| 8 | 2026-12-01 | `watch`, one key at a time, the owner pressing (logs kept with the backups). Two runs overlapped on the port once and were discarded; the tool now opens the port exclusively | none (pull-ups only) | Section 4, step 1 |
 | 4 | 2026-12-01 | Update mode: `UPDATE`, identity `02` (`pinprobe.py update-id`) | none | Identity (section 1). An `UPDATE` sent in normal mode (session 4a) got no answer and changed nothing |
 
 ## 4. Pin map
@@ -69,6 +70,12 @@ Each pin is listed only once the hardware has answered through it (pin-probe.md 
 | USB D+ pull-up switch, active high | PE2 | 0 | 2026-12-01 | The probe built without it never enumerated (session 5); built with PE2 driven high it enumerated 2 s after the restart (session 6) |
 | SPI NAND CS / CLK / MOSI (IO0) / MISO (IO1) | PB8 / PB14 / PB15 / PA15 | 2 | 2026-12-01 | Read ID `9F` returns a dummy byte then `98 EB 40` (Kioxia manufacturer 0x98), the same on three reads. Mode 0, MSB first, single-bit read on PA15 |
 | AT1846S SEN / SCLK / SDIO | PB5 / PB3 / PB4 | 3 | 2026-12-01 | Register 0x00 reads 0x1846, the chip ID in the AT1846S datasheet, on three reads; register 0x01 reads 0x003F. Read: address with bit 7 set, then 16 bits, MSB first |
+| PTT, active low | PA10 | 1 | 2026-12-01 | Low for each of two presses of PTT alone, nothing else changed (MCU pull-up on) |
+| PF1, active low | PE1 | 1 | 2026-12-01 | The same, PF1 alone |
+| PF2, active low | PA14 | 1 | 2026-12-01 | The same, PF2 alone. PA14 is also SWD's SWCLK: a port that reads this key gives up SWD while it runs |
+| PF3 (top key), active low | PB2 | 1 | 2026-12-01 | The same, PF3 alone |
+| Channel knob, quadrature | PC8 / PC9 | 1 | 2026-12-01 | Each click toggles both lines a few ms apart. Clockwise: PC8 first on 3 of 3 clicks; anticlockwise: PC9 first on 3 of 3 (one contact bounce on PC9) |
+| Pulled up, no change seen | PB1, PC5, PA0 | 1 | 2026-12-01 | Stayed high through every key above: keypad sense lines on the 868 (PA0: power or wake), not yet driven |
 
 ## 5. Before the probe is installed
 
