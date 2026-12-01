@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The RadioFoundry Authors
+# AnyTone AT-D878UVII Plus (handheld): GD32F303VG (1 MB flash, 96 KB SRAM) + SCT3258 DMR baseband + AT1846S RF chip +
+# ST7735S-class 160x128 panel on an 8080 bus + 2 Gbit SPI NAND. Pin map: docs/testing/d878uv-bringup.md section 4.
+# Bring-up: receive only (every band .tx false, board.c)
+PLATFORM   := gd32f30x
+MCU        := gd32f303
+# The image starts where the vendor bootloader starts the application (the stock 4.00 .CDI's load address)
+APP_BASE   := 0x08004000
+BOARD_T_NAME := AT-D878UV
+# Task stacks as the AT-D578UV's until make stack-check sizes this board's chains
+MCU_DEFS   += -DUI_TASK_STACK_WORDS=538 -DSTART_TASK_STACK=720 -DRADIO_TASK_STACK=642 -DHOSTLINK_TASK_STACK=612
+BOARD_DIRS := boards/d878uv
+# The 160x128 panel in 16 colors: the 4 bpp frame buffer is 10240 B and 128 rows
+MCU_DEFS   += -DGFX_INDEXED=1 -DGFX_FB_BYTES=10240u -DGFX_MAX_ROWS=128u
