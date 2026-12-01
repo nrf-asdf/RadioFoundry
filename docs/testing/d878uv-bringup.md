@@ -17,6 +17,7 @@ Hardware facts: [hardware-anytone.md](../spec/hardware-anytone.md). The work bui
 | PC-mode identity | model `D878UV2`, hardware byte 0, version `V101` | `PROGRAM`, `02`, `END` on the USB port (session 1) |
 | USB | GD32 CDC device, VID:PID 28e9:018a | the host's USB device list |
 | MCU | GD32F303, 1024 KB flash (a "G" part); DBG ID code 0x21040430 | the probe's `info` (the flash size register and DBG_ID) |
+| MCU crystal (HXTAL) | 12.000 MHz (12,000,510 and 12,000,350 Hz on two runs) | probe v2 `hxtal`: the core briefly on the crystal, its cycles counted over 100 of the host's USB frames (1 ms each, counted by the USB core on IRC48M) |
 | Factory record | model, a 16-character serial, a manufacture date (2025) | PC-mode read of 0x02F80000 (session 2) |
 | Stock firmware version | 4.0 | the radio's menu (owner) |
 | Stock package for the restore | BridgeCom "D878UVII PLUS V4.00 official release 250815": `D878UVII_V4.00_20250725.CDD` (931,392 bytes, SHA-256 `8f840cfc…afeeb`), `.CDI` (`1c365646…79abe`), `.spi` (`0f815683…9aaac`). `.CDI`: load address 0x08004000, length 931,392. `.spi`: model `D878UV2` | the files' own fields; downloaded by the owner |
@@ -55,6 +56,7 @@ Every session that talked to the radio. Dumps and reads stay with the owner, out
 | 2 | 2026-12-01 | PC-mode reads: 0x02F60000 and 0x02F80000 (2 KB each), the block markers, 0x02501000 and 0x02521000 | none | The calibration block and the factory record (hardware-anytone.md 4.4) |
 | 3 | 2026-12-01 | PC-mode read of 0x00000000–0x03000000 (48 MB, 16-byte reads, 32 min) | none | The stock codeplug backup; decoded with codeplug-stock-anytone.md: 7 zones, 42 channels, 9 contacts, all consistent |
 | 5 | 2026-12-01 | `pinprobe.py install`, the probe built with no USB pull-up pin (SHA-256 `cce89b99…25dec8`) | the probe, 4,828 bytes at 0x08004000 | Every frame and the end confirmed; the radio restarted. Then nothing: no USB device, a blank screen, no LED, also after a power cycle. Cause: the probe drove no pin, and the USB core needs the board to switch on the D+ pull-up. Next: the probe with `USB_PULLUP=PE2:1` (the AT-D578UV's pull-up pin; PE2 is an output of unknown role on the 868) |
+| 13 | 2026-12-01 | `pinprobe.py install` probe v2 (SHA-256 `8e258ee8…49ded4`), then `hxtal` twice | the probe, 5,116 bytes at 0x08004000 | Crystal 12.000 MHz (section 1) |
 | 6 | 2026-12-01 | `pinprobe.py install`, the probe with `USB_PULLUP=PE2:1` (SHA-256 `06b87641…8a2e91`) | the probe, 4,876 bytes at 0x08004000 | Enumerates as 1fc9:0094, serial = the MCU UID. `info`: section 1 |
 | 7 | 2026-12-01 | `spi-id` and `wire3-read` on the 868's pins, transmit path denied | none (pins only) | Section 4, steps 2 and 3 |
 | 12 | 2026-12-01 | `i2c-scan` and `i2c-read` (addresses and reads only, nothing written to a register), deny list PA4, PA5, PC4, PE6, PD0 | none (pins only) | Section 4, step 7 |
