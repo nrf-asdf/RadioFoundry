@@ -97,6 +97,39 @@ static void survey_range(uint16_t first, uint16_t count)
 // (measured): they are read past ECC, and the block's valid marker decides (cal878_parse). The failures are counted
 static uint32_t cal_ecc_fails;
 
+// Every page of the storage range: its first 16 bytes all 0xFF (erased), and the factory bad-block marks
+static void survey_pages(void)
+{
+	survey.page_first_used = 0xFFFFFFFFu;
+	for (uint32_t b = D878UV_NAND_RFOUNDRY_FIRST; b < D878UV_NAND_RFOUNDRY_FIRST + D878UV_NAND_RFOUNDRY_COUNT; b++) {
+		bool bad = false;
+		nand_lock();
+		bool ok = spi_nand_block_bad(&nand, b, &bad);
+		nand_unlock();
+		if (!ok || bad) {
+			survey.bad_blocks++;
+			continue;
+		}
+		for (uint32_t pg = 0; pg < PAGES; pg++) {
+			uint8_t head[16];
+			uint32_t at = b * BLOCK + pg * PAGE;
+			if (!d878uv_nand_read(at, head, sizeof(head))) {
+				survey.pages_unread++;
+				continue;
+			}
+			bool erased = true;
+			for (unsigned i = 0; i < sizeof(head); i++) {
+				erased = erased && head[i] == 0xFF;
+			}
+			if (erased) {
+				survey.pages_erased++;
+			} else if (survey.page_first_used == 0xFFFFFFFFu) {
+				survey.page_first_used = b * PAGES + pg;
+			}
+		}
+	}
+}
+
 static void read_cal(void)
 {
 	static uint8_t head[CAL878_HEAD_LEN];
@@ -125,6 +158,7 @@ bool d878uv_nand_init(void)
 	if (ready) {
 		read_cal();
 		survey_range(0, 2048);	// the whole chip: where erased blocks are (bring-up evidence)
+		survey_pages();		// every page of the storage range, before any write is enabled
 	}
 	return ready;
 }

@@ -71,6 +71,20 @@ bool d878uv_diag_line(uint8_t i, char *buf, uint8_t len)
 			put(&o, " uhf0[0]=");
 			put_u(&o, c->uhf[0][0]);
 		}
+	} else if (i == 5) {
+		const d878uv_nand_survey_t *s = d878uv_nand_survey();
+		put(&o, "store ");
+		put_u(&o, D878UV_NAND_RFOUNDRY_FIRST);
+		put(&o, "+");
+		put_u(&o, D878UV_NAND_RFOUNDRY_COUNT);
+		put(&o, " pages_erased=");
+		put_u(&o, s->pages_erased);
+		put(&o, " unread=");
+		put_u(&o, s->pages_unread);
+		put(&o, " bad=");
+		put_u(&o, s->bad_blocks);
+		put(&o, " used=");
+		put_u(&o, s->page_first_used);
 	} else if (i == 2) {
 		uint8_t f[3], ecc = 0, a[8], b[8];
 		uint32_t fails[2] = { 0, 0 };

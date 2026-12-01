@@ -19,15 +19,17 @@ extern const hal_radio_t d878uv_radio;
 #ifndef D878UV_MADCTL_XOR
 #define D878UV_MADCTL_XOR	0x08u
 // --- SPI NAND (nand_d878uv.c), read only ---
-// The block range RadioFoundry's storage is to use (the family's for a 2 Gbit part: the ID database's 224 blocks, then
-// the sectors' 32), surveyed at start before any write code is enabled
-#define D878UV_NAND_RFOUNDRY_FIRST	1792u
+// The block range RadioFoundry's storage is to use (the ID database's 224 blocks, then the sectors' 32), surveyed page
+// by page at start before any write code is enabled
+#define D878UV_NAND_RFOUNDRY_FIRST	1024u	// 0x08000000: inside the erased run 680-1367 (bring-up record 4.0)
 #define D878UV_NAND_RFOUNDRY_COUNT	256u
 typedef struct {
 	uint16_t first, count;		// the range surveyed
 	uint16_t erased, written, unread;	// blocks: first and last page all 0xFF, not, not readable
 	uint16_t first_written;		// the first block not erased, 0xFFFF for none
 	uint16_t run_first, run_len;	// the longest run of erased blocks
+	uint32_t pages_erased, pages_unread, page_first_used;	// the storage range, page by page (0xFFFFFFFF: none used)
+	uint16_t bad_blocks;		// the storage range's blocks marked bad (or whose mark didn't read)
 } d878uv_nand_survey_t;
 bool d878uv_nand_init(void);
 bool d878uv_nand_read(uint32_t addr, void *buf, uint32_t len);
