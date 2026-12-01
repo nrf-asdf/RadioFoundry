@@ -8,7 +8,13 @@ every pin assignment is accepted only when a chip on the board answers through t
 follows a key the person at the radio presses. The result is a fact about the hardware, measured on the radio, and is
 recorded with its evidence on the radio's bring-up page.
 
-Status (2026-12-01): method and design. The probe image is not written yet.
+Status (2026-12-01): built for GD32F30x (`stub/pinprobe`, `tools/pinprobe.py`), host self-test only. Not yet run on a
+radio.
+
+| Part | Where |
+|---|---|
+| The image | `stub/pinprobe/` (`make -C stub/pinprobe APP_BASE=<the bootloader's end>`), sharing the flash stub's USB driver (`stub/gd32f30x/gd32stub_usb.c`) |
+| The host tool | `tools/pinprobe.py`: install and restore through the vendor update mode, `info`, `watch`, `spi-id`, `wire3-read` |
 
 ## 1. Clean-room position
 
@@ -33,7 +39,7 @@ returns what it measured.
 
 | Part | Behavior |
 |---|---|
-| Start | Every GPIO is set to floating input, the state the MCU is in at every reset, except the USB data pins and the SWD pins (kept for recovery). No timer, DAC or ADC output is enabled |
+| Start | Every peripheral is reset (a DAC drives its pin whatever the GPIO mode), the core runs from the internal oscillator (60 MHz, no crystal assumed) and USB from IRC48M. Every GPIO is set to floating input, the state the MCU is in at every reset, except the USB data pins and the SWD pins (kept for recovery; JTAG is turned off, which frees its three other pins). No timer, DAC or ADC output is enabled |
 | Commands | Info (MCU ID code, flash size, unique ID); snapshot (every port's input levels); watch (report each input change); a batch of pin operations run in one request: set mode, drive high or low, read a port, wait microseconds |
 | Refusals | The image refuses to make a pin an output unless the host named it in the session's allow list first, and it refuses the pins on its deny list in every case (the transmit path, below) |
 | Never | It has no code that erases or programs internal flash, the option bytes or an external flash chip. It sends only read commands to a flash chip (JEDEC ID, read) |

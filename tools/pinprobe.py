@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The RadioFoundry Authors
+"""pinprobe: measure a radio's pin map with the pin probe image (docs/spec/pin-probe.md, stub/pinprobe).
+
+    pinprobe.py install --port P --model M --app-base A IMAGE    write the probe in the vendor update mode
+    pinprobe.py update-id --port P                                in the update mode: the radio's model, write nothing
+    pinprobe.py restore-stock --port P FILE.CDD                   write the stock firmware back (its .CDI, .spi beside it)
+    pinprobe.py info --port P                                     MCU ID code, flash size, UID, deny and allow lists
+    pinprobe.py watch --port P [--pull PIN,...] [--deny PIN,...]  print every input change (keys, PTT, knob)
+    pinprobe.py spi-id --port P --cs PIN --clk PIN --mosi PIN --miso PIN --deny PIN,...
+    pinprobe.py wire3-read --port P --sel PIN --clk PIN --sdio PIN --reg N --deny PIN,...
+    pinprobe.py reset --port P                                    restart the probe
+    pinprobe.py --self-test
+
+Every command needs --port: the tool never picks a port itself. Pins are named like PB8. --deny pins are refused by
+the probe for the rest of its run (until it restarts), whatever is asked later; a command that drives pins needs them.
+Pins a command drives are released to floating input when it ends.
+
+The install and restore commands use the AnyTone update protocol (tools/rfoundry/rfoundry/anytone.py): the radio must
+be in its update mode, and its model answer must be the one given with --model, or nothing is written.
+"""
+import argparse
+import os
+import struct
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "rfoundry"))
+
+PORTS = "ABCDE"
+OP_INFO, OP_SNAP, OP_DENY, OP_ALLOW, OP_BATCH, OP_RESET = 1, 2, 3, 4, 5, 6
+STATUS = {0: "ok", 1: "malformed", 2: "refused (pin not allowed, or denied)", 3: "unknown op", 4: "reply full"}
+M_FLOAT, M_PULLDOWN, M_PULLUP, M_OUT_PP, M_OUT_OD = 0, 1, 2, 3, 4
+RESET_MAGIC = 0x52534554
+
+
+class ProbeError(Exception):
+    pass
+
+
+def pin(name):
+    """'PB8' -> (1, 8)"""
+    n = name.strip().upper()
+    if len(n) < 3 or n[0] != "P" or n[1] not in PORTS or not n[2:].isdigit() or int(n[2:]) > 15:
+        raise ProbeError("not a pin name: %r (PA0..PE15)" % name)
+    return PORTS.index(n[1]), int(n[2:])
+
+
+def pin_name(p, b):
+    return "P%s%d" % (PORTS[p], b)
+
+
+def pins(text):
+    return [pin(t) for t in text.split(",") if t.strip()] if text else []
+
+
+def masks(pl):
+    m = [0] * len(PORTS)
+    for p, b in pl:
+        m[p] |= 1 << b
+    return m
+
+
+def pack_masks(m):
+    return struct.pack("<%dH" % len(PORTS), *m)
+
+
+def request(op, payload=b""):
+    return b"P" + struct.pack("<H", 1 + len(payload)) + bytes([op]) + payload
+
+
+class Batch:
+    """Pin operations run in one request (pinprobe_main.c, batch())"""
+
+    def __init__(self):
+        self.b = bytearray()
+        self.reads = 0
+
+    def mode(self, pn, mode):
+        self.b += bytes([ord("M"), pn[0], pn[1], mode])
+        return self
+
+    def level(self, pn, high):
+        self.b += bytes([ord("H" if high else "L"), pn[0]]) + struct.pack("<H", 1 << pn[1])
+        return self
+
+    def read(self, port):
+        self.b += bytes([ord("R"), port])
+        self.reads += 1
+        return self
+
+    def delay(self, us):
+        self.b += bytes([ord("D")]) + struct.pack("<H", us)
+        return self
+
+
+class Probe:
+    def __init__(self, port):
+        self.port = port
+
+    def call(self, op, payload=b""):
+        self.port.reset_input_buffer()
+        self.port.write(request(op, payload))
+        head = self._read(4)
+        if len(head) != 4 or head[0:1] != b"p":
+            raise ProbeError("no answer from the probe (%s): is it running, on this port?" % (head.hex() or "nothing"))
+        n = struct.unpack_from("<H", head, 1)[0] - 1
+        body = self._read(n)
+        if len(body) != n:
+            raise ProbeError("the probe's answer stopped short")
+        if head[3] != 0:
+            raise ProbeError("the probe answered: %s" % STATUS.get(head[3], head[3]))
+        return body
+
+    def _read(self, n, timeout=2.0):
+        out = b""
+        end = time.monotonic() + timeout
+        while len(out) < n and time.monotonic() < end:
+            out += self.port.read(n - len(out))
+        return out
+
+    def info(self):
+        r = self.call(OP_INFO)
+        if r[0:2] != b"PP":
+            raise ProbeError("not the pin probe: %s" % r.hex())
+        ver, nports = r[2], r[3]
+        idcode, flash_kb = struct.unpack_from("<IH", r, 4)
+        uid = r[10:22]
+        hz = struct.unpack_from("<I", r, 22)[0]
+        deny = struct.unpack_from("<%dH" % nports, r, 26)
+        allow = struct.unpack_from("<%dH" % nports, r, 26 + 2 * nports)
+        return {"version": ver, "idcode": idcode, "flash_kb": flash_kb, "uid": uid.hex(), "core_hz": hz,
+                "deny": deny, "allow": allow}
+
+    def snap(self):
+        r = self.call(OP_SNAP)
+        return [struct.unpack_from("<HHII", r, 12 * p) for p in range(len(PORTS))]
+
+    def deny(self, pl):
+        self.call(OP_DENY, pack_masks(masks(pl)))
+
+    def allow(self, pl):
+        self.call(OP_ALLOW, pack_masks(masks(pl)))
+
+    def run(self, batch):
+        r = self.call(OP_BATCH, bytes(batch.b))
+        return list(struct.unpack("<%dH" % (len(r) // 2), r))
+
+    def reset(self):
+        self.call(OP_RESET, struct.pack("<I", RESET_MAGIC))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# experiments
+
+def shift_out(bt, clk, data, byte, lsb_first=False):
+    for i in range(8):
+        bit = (byte >> i) & 1 if lsb_first else (byte >> (7 - i)) & 1
+        bt.level(data, bit).delay(1).level(clk, 1).delay(1).level(clk, 0)
+
+
+def shift_in(bt, clk, data, nbits):
+    for _ in range(nbits):
+        bt.level(clk, 1).delay(1).read(data[0]).level(clk, 0).delay(1)
+
+
+def bits_from(reads, data, nbits):
+    v = 0
+    for w in reads[:nbits]:
+        v = (v << 1) | ((w >> data[1]) & 1)
+    return v
+
+
+def spi_id(pr, cs, clk, mosi, miso, nbytes=4):
+    """SPI mode 0 read ID: 9F, then nbytes. SPI NAND parts send a dummy byte first, NOR parts don't: both shown"""
+    pr.allow([cs, clk, mosi])
+    try:
+        bt = Batch()
+        bt.level(cs, 1).level(clk, 0).mode(cs, M_OUT_PP).mode(clk, M_OUT_PP).mode(mosi, M_OUT_PP).delay(10)
+        bt.level(cs, 0).delay(2)
+        shift_out(bt, clk, mosi, 0x9F)
+        pr.run(bt)
+        out = []
+        for _ in range(nbytes):
+            bt = Batch()
+            shift_in(bt, clk, miso, 8)
+            out.append(bits_from(pr.run(bt), miso, 8))
+        pr.run(Batch().level(cs, 1))
+        return bytes(out)
+    finally:
+        pr.allow([])
+
+
+def wire3_read(pr, sel, clk, sdio, reg):
+    """A 3-wire register read: select low, 8 address bits with bit 7 set (read), then 16 data bits, MSB first"""
+    pr.allow([sel, clk, sdio])
+    try:
+        bt = Batch()
+        bt.level(sel, 1).level(clk, 0).mode(sel, M_OUT_PP).mode(clk, M_OUT_PP).mode(sdio, M_OUT_PP).delay(10)
+        bt.level(sel, 0).delay(2)
+        shift_out(bt, clk, sdio, 0x80 | (reg & 0x7F))
+        bt.mode(sdio, M_FLOAT).delay(2)
+        shift_in(bt, clk, sdio, 16)
+        bt.level(sel, 1)
+        return bits_from(pr.run(bt), sdio, 16)
+    finally:
+        pr.allow([])
+
+
+def watch(pr, pull, seconds, out=print):
+    pr.allow(pull)
+    try:
+        if pull:
+            bt = Batch()
+            for pn in pull:
+                bt.mode(pn, M_PULLUP)
+            pr.run(bt)
+        last = [s[0] for s in pr.snap()]
+        out("watching %d s; press each key in turn (Ctrl-C to stop)" % seconds)
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            now = [s[0] for s in pr.snap()]
+            for p in range(len(PORTS)):
+                diff = now[p] ^ last[p]
+                for b in range(16):
+                    if diff >> b & 1:
+                        out("%8.2f  %-5s %d -> %d" % (seconds - (end - time.monotonic()), pin_name(p, b),
+                                                     last[p] >> b & 1, now[p] >> b & 1))
+            last = now
+            time.sleep(0.01)
+    finally:
+        pr.allow([])
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# install and restore, through the vendor update mode
+
+def check_image(data, app_base):
+    if len(data) < 8:
+        raise ProbeError("the image is too short")
+    sp, reset = struct.unpack_from("<II", data, 0)
+    if not 0x20000000 < sp <= 0x20018000 or not app_base < (reset & ~1) < app_base + len(data) or not reset & 1:
+        raise ProbeError("the image doesn't start with a vector table for 0x%08X (SP 0x%08X, reset 0x%08X)"
+                         % (app_base, sp, reset))
+
+
+def update_session(port, model_ok, log):
+    from rfoundry import anytone as at
+    radio = at.Radio(port, log=log)
+    radio.hello()
+    model, hw, ver = radio.identify()
+    log("radio    model %s, hardware %d, bootloader %s" % (model, hw, ver))
+    if not model_ok(model):
+        raise ProbeError("the radio answers model %r: refusing, nothing written" % model)
+    return radio
+
+
+def confirm(what, yes):
+    if yes:
+        return
+    if input("write %s? type yes: " % what).strip() != "yes":
+        raise ProbeError("not confirmed: nothing written")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+
+def open_port(path):
+    import serial
+    return serial.Serial(path, 921600, timeout=0.05)
+
+
+def self_test():
+    assert pin("PB8") == (1, 8) and pin("pe15") == (4, 15) and pin_name(3, 2) == "PD2"
+    for bad in ("PF1", "PA16", "B8", "P", "PAx"):
+        try:
+            pin(bad)
+        except ProbeError:
+            pass
+        else:
+            raise AssertionError(bad)
+    assert masks([(0, 4), (0, 5), (4, 15)]) == [0x30, 0, 0, 0, 0x8000]
+    assert request(OP_INFO) == b"P\x01\x00\x01"
+    bt = Batch().mode((1, 8), M_OUT_PP).level((1, 8), 0).read(2).delay(5)
+    assert bytes(bt.b) == b"M\x01\x08\x03L\x01\x00\x01R\x02D\x05\x00" and bt.reads == 1
+    assert bits_from([0x0100, 0, 0x0100, 0x0100], (0, 8), 4) == 0b1011
+    img = struct.pack("<II", 0x20008000, 0x080041B1) + b"\0" * 0x400
+    check_image(img, 0x08004000)
+    try:
+        check_image(img, 0x08006000)
+    except ProbeError:
+        pass
+    else:
+        raise AssertionError("an image for another base")
+    print("pinprobe self-test passed")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--self-test", action="store_true")
+    sub = ap.add_subparsers(dest="cmd")
+
+    def cmd(name, **kw):
+        s = sub.add_parser(name, **kw)
+        s.add_argument("--port", required=True, help="the probe's (or the radio's) USB serial port")
+        return s
+
+    s = cmd("install")
+    s.add_argument("image")
+    s.add_argument("--model", required=True, help="the model the radio must answer in update mode")
+    s.add_argument("--app-base", required=True, type=lambda v: int(v, 0))
+    s.add_argument("--stock", help="the radio's stock .CDD (its .CDI beside it): refuse unless --app-base is its address")
+    s.add_argument("--yes", action="store_true")
+    cmd("update-id")
+    s = cmd("restore-stock")
+    s.add_argument("cdd")
+    s.add_argument("--yes", action="store_true")
+    cmd("info")
+    cmd("reset")
+    s = cmd("watch")
+    s.add_argument("--pull", default="", help="pins to give pull-ups while watching")
+    s.add_argument("--deny", default="")
+    s.add_argument("--seconds", type=int, default=60)
+    s = cmd("spi-id")
+    for k in ("cs", "clk", "mosi", "miso"):
+        s.add_argument("--" + k, required=True)
+    s.add_argument("--deny", required=True)
+    s = cmd("wire3-read")
+    for k in ("sel", "clk", "sdio"):
+        s.add_argument("--" + k, required=True)
+    s.add_argument("--reg", type=lambda v: int(v, 0), default=0)
+    s.add_argument("--deny", required=True)
+    a = ap.parse_args(argv)
+    if a.self_test:
+        self_test()
+        return 0
+    if not a.cmd:
+        ap.error("give a command")
+    try:
+        port = open_port(a.port)
+        if a.cmd == "install":
+            with open(a.image, "rb") as f:
+                data = f.read()
+            check_image(data, a.app_base)
+            if a.stock:
+                from rfoundry import anytone as at
+                addr = at.read_stock(a.stock)[0]
+                if addr != a.app_base:
+                    raise ProbeError("the stock firmware loads at 0x%08X, not --app-base 0x%08X: nothing written"
+                                     % (addr, a.app_base))
+            radio = update_session(port, lambda m: m == a.model, print)
+            confirm("the pin probe (%d bytes at 0x%08X)" % (len(data), a.app_base), a.yes)
+            radio.write(a.app_base, data)
+            print("done: the radio restarts into the probe")
+            return 0
+        if a.cmd == "update-id":
+            update_session(port, lambda m: True, print)
+            return 0
+        if a.cmd == "restore-stock":
+            from rfoundry import anytone as at
+            addr, data, models = at.read_stock(a.cdd)
+            radio = update_session(port, lambda m: m in models, print)
+            confirm("the stock firmware for %s (%d bytes at 0x%08X)" % ("/".join(sorted(models)), len(data), addr),
+                    a.yes)
+            radio.write(addr, data)
+            print("done: the radio restarts into its stock firmware")
+            return 0
+        pr = Probe(port)
+        if a.cmd == "info":
+            i = pr.info()
+            print("probe v%d  ID code 0x%08X  flash %d KB  UID %s  core %d MHz"
+                  % (i["version"], i["idcode"], i["flash_kb"], i["uid"], i["core_hz"] // 1000000))
+            for what in ("deny", "allow"):
+                print("%-6s %s" % (what, " ".join(pin_name(p, b) for p in range(len(PORTS)) for b in range(16)
+                                               if i[what][p] >> b & 1) or "-"))
+            return 0
+        if a.cmd == "reset":
+            pr.reset()
+            return 0
+        pr.deny(pins(a.deny))
+        if a.cmd == "watch":
+            watch(pr, pins(a.pull), a.seconds)
+        elif a.cmd == "spi-id":
+            print("9F ->", spi_id(pr, pin(a.cs), pin(a.clk), pin(a.mosi), pin(a.miso)).hex(" "))
+        elif a.cmd == "wire3-read":
+            print("reg 0x%02X -> 0x%04X" % (a.reg, wire3_read(pr, pin(a.sel), pin(a.clk), pin(a.sdio), a.reg)))
+        return 0
+    except (ProbeError, OSError) as e:
+        print("pinprobe: %s" % e, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

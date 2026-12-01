@@ -66,3 +66,28 @@ Each pin is listed only once the hardware has answered through it (pin-probe.md 
 2. A codeplug backup in a format a known tool writes back (the vendor CPS or dmrconf), beside the session 3 dump.
 3. A dummy load on the antenna connector.
 4. The owner's go-ahead for the install.
+
+## 6. Probe session plan
+
+All commands name the port; the probe enumerates as RadioFoundry's serial port (VID:PID 1fc9:0094, the MCU's UID as
+its serial number), the update mode as the radio's own (28e9:018a).
+
+Deny list for every session: the 868's transmit path (PA4 and PA5, the DACs; PC4 and PE6, switched with the PA; PD0,
+the slot-timing input) and its unidentified outputs (PA1, PA7, PC3, PC7, PC13, PD1, PD7, PE0, PE2–PE5):
+
+```
+DENY=PA4,PA5,PC4,PE6,PD0,PA1,PA7,PC3,PC7,PC13,PD1,PD7,PE0,PE2,PE3,PE4,PE5
+```
+
+| Step | Command | Expect, if the 868 map holds |
+|---|---|---|
+| 0 | Radio in update mode (PTT + PF3 at power-on): `pinprobe.py update-id --port P` | the model, nothing written |
+| 0 | `make -C stub/pinprobe APP_BASE=<.CDI address>`; `pinprobe.py install --port P --model <from update-id> --app-base <same> --stock <stock .CDD> build/pinprobe/pinprobe_<base>.bin` | the radio restarts into the probe |
+| 0 | `pinprobe.py info --port P` | ID code, flash size (1024 KB for a GD32F303VG) |
+| 1 | `pinprobe.py watch --port P --deny $DENY --pull PA10,PE1,PB1,PB2,PC5,PA0` | side keys, PTT, knob (PC8/PC9) change one pin each |
+| 2 | `pinprobe.py spi-id --port P --deny $DENY --cs PB8 --clk PB14 --mosi PB15 --miso PA15` | a Toshiba (98) or GigaDevice (C8) ID after the dummy byte |
+| 3 | `pinprobe.py wire3-read --port P --deny $DENY --sel PB5 --clk PB3 --sdio PB4 --reg 0` | 0x1846 |
+| — | `pinprobe.py restore-stock --port P <stock .CDD>` (update mode) | the stock firmware; then restore the codeplug (section 5) |
+
+PA14 is SWD and stays the probe's; its key, if the 878 has one there, is read only by the stock firmware's remap and
+is left for later.
