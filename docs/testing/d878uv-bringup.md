@@ -90,6 +90,17 @@ Each pin is listed only once the hardware has answered through it (pin-probe.md 
 | I2C SDA / SCL (open drain, pull-ups on the board) | PB6 / PB7 | 7 | 2026-12-01 | `i2c-scan` with SCL PB6 / SDA PB7 (the 868 page's order): no ACK at any address, also with each of the 8 quiet outputs held high in turn. With SDA PB6 / SCL PB7 (the AT-D578UV's order): ACK at 0x10, 0x11, 0x1D and 0x60. So the 868 page's order doesn't hold on this radio |
 | FM receiver on I2C (RDA5807 family) | — | 7 | 2026-12-01 | `i2c-read` 0x11 register 0x00: `58 04` twice; 0x58 is the family's chip ID (`drivers/bcast/rda5807m`). 0x10 answers too (its sequential mode). 0x60 answers; which chip that is isn't measured |
 | Accelerometer on I2C (MMA8653FC) | — | 7 | 2026-12-01 | `i2c-read` 0x1D register 0x0D (WHO_AM_I): `5A` twice, the MMA8653FC's value |
+| No pin toggling at idle | all | 8 | 2026-12-01 | Every port sampled about 109,000 times in 5 s with the probe idle: no transition on any pin. The same, 4 s each, with each of PA1, PA7, PC3, PC7, PC13, PD1, PD7 and PE0 held high: no module started talking. Idle levels: PA 0x6600, PB 0x08DE, PC 0x0326, PD 0x0000, PE 0x0006 |
+
+### 4.2 Not yet measured
+
+| Pins | Why |
+|---|---|
+| PC6, PC7, PD1, PD7 | Driven in the baseband's power-up as the AT-D578UV does (PC6 high, the rest low); their own roles not measured |
+| PA4, PA5, PC4, PD0, PE6 | Denied in every session: the 868's DACs, PA switching and slot-timing input |
+| PA1, PA7, PC3, PC13, PE0 | Driven high: nothing seen, heard, or woken up on I2C or a serial line |
+| PA0 | Held low by the board |
+| PA2, PA3, PA6, PA9, PB9, PC0–PC2, PC10, PC11, PC14, PC15 | Not touched. On the 868: GPS USART PA2/PA3, PWM PA6 and PB9, ADC PC0–PC2. PC14/PC15 are the MCU's 32 kHz oscillator pins |
 | No visible or audible effect driven high | PA1, PA7, PC3, PC7, PC13, PD1, PD7, PE0 | 6 | 2026-12-01 | `drive` high for 10 s each, with the RF chip left in receive and PA4, PA5, PC4, PE6, PD0 denied. Roles unknown; "nothing seen" doesn't rule out a supply enable or the speaker amplifier with no audio to play |
 | Display 8080 bus: data D0–D7 / DC / CS / WR / RD / RESET | PE7–PE14 / PB10 / PB12 / PB13 / PE15 / PB11 | 4 | 2026-12-01 | `lcd-fill` with the ST7735S datasheet commands (reset, SWRESET, SLPOUT, COLMOD 16 bit, DISPON, CASET/RASET 128x160, RAMWR). The owner saw solid fills: 0xF800 showed blue, 0x07E0 green, 0x001F red. Between them every data bit was set; a BGR panel (red and blue swapped at the controller's reset MADCTL) explains all three, a wrong data line order explains none. At the reset orientation the fill sweeps in from the right edge |
 
