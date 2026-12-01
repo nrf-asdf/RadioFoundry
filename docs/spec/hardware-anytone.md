@@ -26,19 +26,19 @@ A value marked `(datasheet)` is from the Sicomm CT3258 / SCT3258 datasheet and "
 
 | Item | AT-D868UV | AT-D878UV / UV PLUS, 878UVII PLUS | AT-D578UV / PLUS / PRO (mobile) |
 | --- | --- | --- | --- |
-| MCU | GD32F303VET6 (512 KB flash, 64 KB RAM) on V1 and early V2 boards; GD32F303VGT6 (1 MB, 96 KB) on late V2 | GD32F303VGT6. 878UVII: not found | GD32F303VKT6 (3 MB flash, 96 KB RAM) until 2022-07-01, then AT32F435/437 |
+| MCU | GD32F303VET6 (512 KB flash, 64 KB RAM) on V1 and early V2 boards; GD32F303VGT6 (1 MB, 96 KB) on late V2 | GD32F303VGT6. 878UVII: a GD32F303 with 1 MB flash (the flash size register, measured on one radio), 12 MHz crystal (measured) | GD32F303VKT6 (3 MB flash, 96 KB RAM) until 2022-07-01, then AT32F435/437 |
 | DMR baseband | Sicomm SCT3258 (CML Microcircuits sells it as SCT3258TD) | SCT3258 | SCT3258 |
 | Vocoder | AMBE+2 inside the SCT3258. No separate DVSI chip | same | same |
 | Audio codec | TI TLV320AIC3204, I2S to the SCT3258 | same | same |
 | RF transceiver | AT1846S, 26 MHz TCXO | AT1846S | 4× QA4818N / WX4818N, the same 3-wire bus as the AT1846S but BK4819-like registers: two as the side A/B local oscillators, two as receivers. True dual receive |
-| External flash | 1 Gbit SPI NAND, Toshiba TC58CVG0S3HRAIG (V2) | 1 Gbit; 878UVII: 2 Gbit (the vendor firmware won't boot on 1 Gbit) | 2 Gbit TC58CVG1S3HRAIG |
-| FM broadcast | RDA5802N | RDA5802N | RDA5802N |
+| External flash | 1 Gbit SPI NAND, Toshiba TC58CVG0S3HRAIG (V2) | 1 Gbit; 878UVII: 2 Gbit (the vendor firmware won't boot on 1 Gbit); Kioxia, ID `98 EB 40` on one radio (measured) | 2 Gbit TC58CVG1S3HRAIG |
+| FM broadcast | RDA5802N | RDA5802N; 878UVII: an RDA5807-family chip, ID 0x58xx at I2C 0x11 (measured) | RDA5802N |
 | PA | 2× NXP AFT05MS006 | same | 2× AFT05MP075N |
 | Audio amp | HM8872 | HM8872 | 2× YD1517P, push-pull |
 | GPS | Fitted on some units (community pages say some have none). USART1, 9600 baud, NMEA | ATGM336H or T3RV1 (GPS + BDS) | ATGM336H |
 | Bluetooth | none | PLUS: Beken BK3260 module. 878UVII: a daughter board with Bluetooth and an FSK receiver for APRS, with its own firmware ("BHT_BOARD") | PLUS: the same daughter board; "BT01" module |
-| Display | ST7735S-compatible, 128×160, RGB565, 8-bit 8080 parallel bus (section 4.2) | 1.77" color TFT, 160×128 (unverified, from the size); controller not found | not found |
-| Accelerometer | NXP MMA8653FC (I2C 0x1D, WHO_AM_I 0x5A). The firmware probes for it, so it may not be fitted | not checked | not checked |
+| Display | ST7735S-compatible, 128×160, RGB565, 8-bit 8080 parallel bus (section 4.2) | 1.77" color TFT, 160×128; 878UVII: ST7735S-class on the 868's 8080 pins, BGR, landscape with MADCTL correction 0x08 (measured) | not found |
+| Accelerometer | NXP MMA8653FC (I2C 0x1D, WHO_AM_I 0x5A). The firmware probes for it, so it may not be fitted | 878UVII: fitted on one radio (WHO_AM_I 0x5A, measured) | not checked |
 | Other MCUs | none known | the BT/APRS daughter board | the BT/APRS board and a small MCU in the handheld microphone |
 
 The 868UV ships two firmware lines, 1.xx and 2.xx (package "D868UVE-FW-1.40&2.40"). Which hardware each line is
@@ -243,6 +243,40 @@ and the AGC gain table on register page 1. TX and RX switch through register 0x3
 reference directory notes, not here. RadioFoundry's AT1846S driver already covers the chip; the per-radio values come from
 the user's radio and its calibration.
 
+### 4.6 AT-D878UVII Plus pin map
+
+Measured on one AT-D878UVII Plus with the pin probe and RadioFoundry's bench access (docs/spec/pin-probe.md): each pin is
+listed only once a chip answered through it, a key the owner pressed moved it, or the owner saw or heard its effect.
+The evidence for every row, with dates, is in [the bring-up record](../testing/d878uv-bringup.md) section 4. Most of
+the 868's map (4.1–4.3) holds; the last column says where it doesn't.
+
+| Role | 878UVII | Against the 868 |
+|---|---|---|
+| SPI NAND CS / CLK / MOSI / MISO | PB8 / PB14 / PB15 / PA15 | Same |
+| AT1846S SEN / SCLK / SDIO | PB5 / PB3 / PB4 | Same |
+| SCT3258 host port: data / CS / WR / RD / HOBIB / RSTN | PD8–PD15 / PD2 / PD3 / PD4 / PD5 / PD6 | Same |
+| SCT3258 supply enable / PIO1 strap | PA8 high / PC12 low through RSTN's rise | Same; booted with PC6 high and PC7, PD1, PD7 low as the vendor's power-up does them, their own roles not measured |
+| Display 8080 bus: data / DC / CS / WR / RD / RESET | PE7–PE14 / PB10 / PB12 / PB13 / PE15 / PB11 | Same |
+| Display backlight, high = on | PB0 | The 868's "PWM or plain output" on PB0 |
+| Keypad rows (pulled low in turn) / sense (pull-ups) | PE7–PE14 / PC5, PB1, PB2 | Same rows and two of its sense lines; PB2 is a third sense line (P1, P2) and PF3's own line |
+| PTT, PF1, PF2, PF3 (low = pressed) | PA10, PE1, PA14 (SWCLK), PB2 | — |
+| Channel knob (quadrature; clockwise: PC8 leads) | PC8, PC9 | Same |
+| I2C SDA / SCL | PB6 / PB7 | **Swapped**: the 868 page has SCL PB6, SDA PB7 |
+| USB D+ pull-up switch, high = on | PE2 | One of the 868's unidentified outputs |
+| LED green / blue / red, high = lit | PE3 / PE4 / PE5 | The 868's unidentified outputs PE3–PE5 |
+| Speaker amplifier, high = on | PA7 | The 868's "probably the speaker amplifier enable" |
+| Receive front-end tuning voltage (PWM, TIMER2 channel 0) | PA6 | The 868's "12-bit PWM … a tuning voltage (unverified)". At 432.775 MHz the band noise peaks from about 0.9 to 1.25 V |
+| Antenna path toward the transmitter (inferred) | PC4 high | High costs the receiver about 9 dB; low is the transmitter's off state |
+| Held low by the board | PA0 | The 868's power key or wake input (unverified) |
+
+The AT1846S's GPIO4 (register 0x1F bits 9:8) switches the receive path: forced to code 10 the receiver is cut, high
+impedance (0x1F = 0x1001) it is on.
+
+Still open on this radio: the receiver is about 60 dB less sensitive than it should be with every line above set as
+described, and no MCU output, DAC, AT1846S GPIO or documented AT1846S register restores it; the front end between the
+antenna and the AT1846S needs a look at the board. The battery, volume knob and GPS inputs, the Bluetooth/APRS board's
+link and the transmit path (PA4, PA5, PE6, PD0) are not measured.
+
 ## 5. What a port needs
 
 The AT-D578UV port has the GD32F30x platform, the SCT driver, the SPI NAND storage and the update tool. The rest
@@ -266,10 +300,8 @@ of this table is what the handhelds still need.
 1. **Board version**: the 868UV's version and MCU (VET6 with 64 KB RAM, or VGT6). Read the MCU marking, or read the
    ID code over SWD. The 868 images of both lines fit 64 KB RAM.
 2. **The unidentified 868 outputs** (4.3) and the DAC and PWM roles. Next step: confirm on the radio with a meter.
-3. **878 pin map**: being measured on an AT-D878UVII Plus with the pin probe ([pin-probe.md](pin-probe.md)); the
-   confirmed pins are in [the bring-up record](../testing/d878uv-bringup.md). So far the 868's NAND and AT1846S pins
-   hold, and PE2 switches the USB pull-up. The I2C pins are the other way round on the 878UVII: SDA PB6, SCL PB7. The 878 has a larger display. The 578's (GD32F303 radios) is in its
-   board files (`boards/d578uv/pins.h`).
+3. **878 pin map**: measured on an AT-D878UVII Plus (4.6). Still open there: the receive front end, the battery and
+   knob inputs, the transmit path.
 4. **The .CDD format**: plain, a Cortex-M image linked at 0x08004000 (868/878) or 0x08006000 (578). Still open:
    the 878 trailer after the stated length, how the identity check works, and whether the vendor update mode loads
    any image. The update protocol lives in the bootloader, which isn't in the update files.
@@ -282,7 +314,7 @@ of this table is what the handhelds still need.
 10. **Calibration over USB**: answered for the 878UVII. The PC mode's `R` reads the calibration block (4.4). Still
    open: the roles of its unidentified blocks, and the 868's and 578's layouts on a radio.
 8. **Read-out protection** on current production radios, and whether BOOT0 is reachable for recovery.
-9. **878UVII MCU**: a GD32F303 with 1024 KB flash on one radio (measured, [the bring-up record](../testing/d878uv-bringup.md)). Still open: **the AT32F43x pin map** on late 578s.
+9. **The AT32F43x pin map** on late 578s. (The 878UVII's MCU: a GD32F303 with 1 MB flash, 4.6 and section 1.)
 
 ## Sources
 
