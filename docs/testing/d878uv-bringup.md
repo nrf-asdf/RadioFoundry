@@ -17,7 +17,8 @@ Hardware facts: [hardware-anytone.md](../spec/hardware-anytone.md). The work bui
 | PC-mode identity | model `D878UV2`, hardware byte 0, version `V101` | `PROGRAM`, `02`, `END` on the USB port (session 1) |
 | USB | GD32 CDC device, VID:PID 28e9:018a | the host's USB device list |
 | Factory record | model, a 16-character serial, a manufacture date (2025) | PC-mode read of 0x02F80000 (session 2) |
-| Stock firmware version | to record from the radio's own menu | — |
+| Stock firmware version | 4.0 | the radio's menu (owner) |
+| Update mode | PTT + PF3 at power-on, red LED blinks; same USB identity (28e9:018a). Answers `UPDATE` with the ACK, then model `D878UV2`, hardware 0, bootloader `V100` | `pinprobe.py update-id` (session 4) |
 
 ## 2. Inputs
 
@@ -51,6 +52,7 @@ Every session that talked to the radio. Dumps and reads stay with the owner, out
 | 1 | 2026-12-01 | PC mode: `PROGRAM`, identity `02`, `END` | none | Identity (section 1). `END` restarts the radio; it is back on USB in about 10 s |
 | 2 | 2026-12-01 | PC-mode reads: 0x02F60000 and 0x02F80000 (2 KB each), the block markers, 0x02501000 and 0x02521000 | none | The calibration block and the factory record (hardware-anytone.md 4.4) |
 | 3 | 2026-12-01 | PC-mode read of 0x00000000–0x03000000 (48 MB, 16-byte reads, 32 min) | none | The stock codeplug backup; decoded with codeplug-stock-anytone.md: 7 zones, 42 channels, 9 contacts, all consistent |
+| 4 | 2026-12-01 | Update mode: `UPDATE`, identity `02` (`pinprobe.py update-id`) | none | Identity (section 1). An `UPDATE` sent in normal mode (session 4a) got no answer and changed nothing |
 
 ## 4. Pin map
 

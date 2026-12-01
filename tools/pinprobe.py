@@ -385,10 +385,10 @@ def main(argv=None):
         elif a.cmd == "wire3-read":
             print("reg 0x%02X -> 0x%04X" % (a.reg, wire3_read(pr, pin(a.sel), pin(a.clk), pin(a.sdio), a.reg)))
         return 0
-    except (ProbeError, OSError) as e:
+    except Exception as e:		# ProbeError, OSError, the update protocol's UpdateError
+        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+            raise
         print("pinprobe: %s" % e, file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
         return 1
 
 
