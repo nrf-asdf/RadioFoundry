@@ -16,6 +16,7 @@ Hardware facts: [hardware-anytone.md](../spec/hardware-anytone.md). The work bui
 |---|---|---|
 | PC-mode identity | model `D878UV2`, hardware byte 0, version `V101` | `PROGRAM`, `02`, `END` on the USB port (session 1) |
 | USB | GD32 CDC device, VID:PID 28e9:018a | the host's USB device list |
+| MCU | GD32F303, 1024 KB flash (a "G" part); DBG ID code 0x21040430 | the probe's `info` (the flash size register and DBG_ID) |
 | Factory record | model, a 16-character serial, a manufacture date (2025) | PC-mode read of 0x02F80000 (session 2) |
 | Stock firmware version | 4.0 | the radio's menu (owner) |
 | Stock package for the restore | BridgeCom "D878UVII PLUS V4.00 official release 250815": `D878UVII_V4.00_20250725.CDD` (931,392 bytes, SHA-256 `8f840cfc…afeeb`), `.CDI` (`1c365646…79abe`), `.spi` (`0f815683…9aaac`). `.CDI`: load address 0x08004000, length 931,392. `.spi`: model `D878UV2` | the files' own fields; downloaded by the owner |
@@ -54,6 +55,8 @@ Every session that talked to the radio. Dumps and reads stay with the owner, out
 | 2 | 2026-12-01 | PC-mode reads: 0x02F60000 and 0x02F80000 (2 KB each), the block markers, 0x02501000 and 0x02521000 | none | The calibration block and the factory record (hardware-anytone.md 4.4) |
 | 3 | 2026-12-01 | PC-mode read of 0x00000000–0x03000000 (48 MB, 16-byte reads, 32 min) | none | The stock codeplug backup; decoded with codeplug-stock-anytone.md: 7 zones, 42 channels, 9 contacts, all consistent |
 | 5 | 2026-12-01 | `pinprobe.py install`, the probe built with no USB pull-up pin (SHA-256 `cce89b99…25dec8`) | the probe, 4,828 bytes at 0x08004000 | Every frame and the end confirmed; the radio restarted. Then nothing: no USB device, a blank screen, no LED, also after a power cycle. Cause: the probe drove no pin, and the USB core needs the board to switch on the D+ pull-up. Next: the probe with `USB_PULLUP=PE2:1` (the AT-D578UV's pull-up pin; PE2 is an output of unknown role on the 868) |
+| 6 | 2026-12-01 | `pinprobe.py install`, the probe with `USB_PULLUP=PE2:1` (SHA-256 `06b87641…8a2e91`) | the probe, 4,876 bytes at 0x08004000 | Enumerates as 1fc9:0094, serial = the MCU UID. `info`: section 1 |
+| 7 | 2026-12-01 | `spi-id` and `wire3-read` on the 868's pins, transmit path denied | none (pins only) | Section 4, steps 2 and 3 |
 | 4 | 2026-12-01 | Update mode: `UPDATE`, identity `02` (`pinprobe.py update-id`) | none | Identity (section 1). An `UPDATE` sent in normal mode (session 4a) got no answer and changed nothing |
 
 ## 4. Pin map
@@ -63,6 +66,9 @@ Each pin is listed only once the hardware has answered through it (pin-probe.md 
 | Role | Pin | Step | Date | Evidence |
 |---|---|---|---|---|
 | USB D-/D+ | PA11 / PA12 | — | 2026-12-01 | The MCU's only USB device pins (GD32F30x datasheet); the radio enumerates |
+| USB D+ pull-up switch, active high | PE2 | 0 | 2026-12-01 | The probe built without it never enumerated (session 5); built with PE2 driven high it enumerated 2 s after the restart (session 6) |
+| SPI NAND CS / CLK / MOSI (IO0) / MISO (IO1) | PB8 / PB14 / PB15 / PA15 | 2 | 2026-12-01 | Read ID `9F` returns a dummy byte then `98 EB 40` (Kioxia manufacturer 0x98), the same on three reads. Mode 0, MSB first, single-bit read on PA15 |
+| AT1846S SEN / SCLK / SDIO | PB5 / PB3 / PB4 | 3 | 2026-12-01 | Register 0x00 reads 0x1846, the chip ID in the AT1846S datasheet, on three reads; register 0x01 reads 0x003F. Read: address with bit 7 set, then 16 bits, MSB first |
 
 ## 5. Before the probe is installed
 

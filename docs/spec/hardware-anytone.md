@@ -266,7 +266,9 @@ of this table is what the handhelds still need.
 1. **Board version**: the 868UV's version and MCU (VET6 with 64 KB RAM, or VGT6). Read the MCU marking, or read the
    ID code over SWD. The 868 images of both lines fit 64 KB RAM.
 2. **The unidentified 868 outputs** (4.3) and the DAC and PWM roles. Next step: confirm on the radio with a meter.
-3. **878 pin map**: not yet recorded. The 878 has a larger display. The 578's (GD32F303 radios) is in its
+3. **878 pin map**: being measured on an AT-D878UVII Plus with the pin probe ([pin-probe.md](pin-probe.md)); the
+   confirmed pins are in [the bring-up record](../testing/d878uv-bringup.md). So far the 868's NAND and AT1846S pins
+   hold, and PE2 switches the USB pull-up. The 878 has a larger display. The 578's (GD32F303 radios) is in its
    board files (`boards/d578uv/pins.h`).
 4. **The .CDD format**: plain, a Cortex-M image linked at 0x08004000 (868/878) or 0x08006000 (578). Still open:
    the 878 trailer after the stated length, how the identity check works, and whether the vendor update mode loads
@@ -280,7 +282,7 @@ of this table is what the handhelds still need.
 10. **Calibration over USB**: answered for the 878UVII. The PC mode's `R` reads the calibration block (4.4). Still
    open: the roles of its unidentified blocks, and the 868's and 578's layouts on a radio.
 8. **Read-out protection** on current production radios, and whether BOOT0 is reachable for recovery.
-9. **878UVII MCU**, and **the AT32F43x pin map** on late 578s.
+9. **878UVII MCU**: a GD32F303 with 1024 KB flash on one radio (measured, [the bring-up record](../testing/d878uv-bringup.md)). Still open: **the AT32F43x pin map** on late 578s.
 
 ## Sources
 
