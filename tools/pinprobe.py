@@ -11,6 +11,7 @@
     pinprobe.py spi-id --port P --cs PIN --clk PIN --mosi PIN --miso PIN --deny PIN,...
     pinprobe.py wire3-read --port P --sel PIN --clk PIN --sdio PIN --reg N --deny PIN,...
     pinprobe.py matrix --port P --rows PIN,... --sense PIN,... --deny PIN,...   a key matrix: rows pulled low in turn
+    pinprobe.py row-scan --port P --row PIN --deny PIN,...        pull one row low (open drain): which pins follow it
     pinprobe.py drive --port P --pin PIN --level 0|1 --seconds N --deny PIN,...   hold one output (a light, an LED)
     pinprobe.py lcd-fill --port P --data PE7 --dc PIN --cs PIN --wr PIN --rd PIN --rst PIN [--light PIN] --color RGB565
                                                                   a display controller on an 8-bit 8080 bus: datasheet
@@ -284,6 +285,36 @@ def matrix(pr, rows, sense, seconds, out=print):
         pr.allow([])
 
 
+def row_scan(pr, row, seconds, out=print):
+    """Pull one row low (open drain) and back, over and over, and report each pin on any port that reads low only while
+    the row is low: a key held between that row and a line the board holds high"""
+    pr.allow([row])
+    seen = set()
+    try:
+        out("scanning row %s for %d s: hold the key" % (pin_name(*row), seconds))
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            bt = Batch()
+            for p in range(len(PORTS)):
+                bt.read(p)
+            bt.level(row, 0).mode(row, M_OUT_OD).delay(50)
+            for p in range(len(PORTS)):
+                bt.read(p)
+            bt.mode(row, M_FLOAT).delay(50)
+            w = pr.run(bt)
+            for p in range(len(PORTS)):
+                drop = w[p] & ~w[len(PORTS) + p] & 0xFFFF
+                for b in range(16):
+                    if drop >> b & 1 and (p, b) != row and (p, b) not in seen:
+                        seen.add((p, b))
+                        out("%8.2f  %s low while %s is low" % (seconds - (end - time.monotonic()), pin_name(p, b),
+                                                              pin_name(*row)))
+            time.sleep(0.02)
+    finally:
+        pr.allow([])
+    return seen
+
+
 def drive(pr, pn, level, seconds, out=print):
     pr.allow([pn])
     try:
@@ -476,6 +507,10 @@ def main(argv=None):
     s.add_argument("--sense", required=True)
     s.add_argument("--deny", required=True)
     s.add_argument("--seconds", type=int, default=600)
+    s = cmd("row-scan")
+    s.add_argument("--row", required=True)
+    s.add_argument("--seconds", type=int, default=300)
+    s.add_argument("--deny", required=True)
     s = cmd("drive")
     s.add_argument("--pin", required=True)
     s.add_argument("--level", type=int, choices=(0, 1), required=True)
@@ -551,6 +586,8 @@ def main(argv=None):
             watch(pr, pins(a.pull), a.seconds)
         elif a.cmd == "matrix":
             matrix(pr, pins(a.rows), pins(a.sense), a.seconds)
+        elif a.cmd == "row-scan":
+            row_scan(pr, pin(a.row), a.seconds)
         elif a.cmd == "drive":
             drive(pr, pin(a.pin), a.level, a.seconds)
         elif a.cmd == "lcd-fill":

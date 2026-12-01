@@ -77,23 +77,26 @@ Each pin is listed only once the hardware has answered through it (pin-probe.md 
 | PF3 (top key), active low | PB2 | 1 | 2026-12-01 | The same, PF3 alone |
 | Channel knob, quadrature | PC8 / PC9 | 1 | 2026-12-01 | Each click toggles both lines a few ms apart. Clockwise: PC8 first on 3 of 3 clicks; anticlockwise: PC9 first on 3 of 3 (one contact bounce on PC9) |
 | Keypad matrix rows (pulled low in turn) | PE7–PE14 | 1b | 2026-12-01 | `matrix`: one row at a time pulled low (open drain), sense lines with pull-ups. Every front key closed exactly one pair, on two presses each, with the owner pressing one key at a time (table below). The rows are also the display's data bus on the 868 |
-| Keypad matrix sense, active low | PC5, PB1 | 1b | 2026-12-01 | As above |
+| Keypad matrix sense, active low | PC5, PB1, PB2 | 1b | 2026-12-01 | As above |
+| P1 / P2: matrix rows PE7 / PE8 × sense PB2 | PE7, PE8, PB2 | 1b | 2026-12-01 | `watch`: P1 pulled PE7 high and P2 PE8 (rows floating, PB2 held high by the board). `row-scan`: with P1 held, only PB2 went low when PE7 was pulled low; with P2 held, only PB2 when PE8 was. PB2 is also PF3's line, which PF3 takes straight to ground |
 | Held low with no key | PA0 | 1b | 2026-12-01 | Low on every row with nothing pressed, and through every key: not a keypad line. Role unknown (the 868: power or wake input) |
 | Display backlight, active high | PB0 | 4 | 2026-12-01 | Driven high alone (`drive`): the owner saw the backlight come on. The repo's backlight notes put the 878's light on TIMER7 channel 1's complementary output, which is PB0 on the GD32F303 |
 | Display 8080 bus: data D0–D7 / DC / CS / WR / RD / RESET | PE7–PE14 / PB10 / PB12 / PB13 / PE15 / PB11 | 4 | 2026-12-01 | `lcd-fill` with the ST7735S datasheet commands (reset, SWRESET, SLPOUT, COLMOD 16 bit, DISPON, CASET/RASET 128x160, RAMWR). The owner saw solid fills: 0xF800 showed blue, 0x07E0 green, 0x001F red. Between them every data bit was set; a BGR panel (red and blue swapped at the controller's reset MADCTL) explains all three, a wrong data line order explains none. At the reset orientation the fill sweeps in from the right edge |
 
 ### 4.1 Keypad
 
-| Row \ sense | PC5 | PB1 |
-|---|---|---|
-| PE7 | 1 | MENU |
-| PE8 | 2 | Up |
-| PE9 | 3 | Down |
-| PE10 | 4 | 7 |
-| PE11 | 5 | 8 |
-| PE12 | 6 | 9 |
-| PE13 | 0 | # |
-| PE14 | * | EXIT |
+PF3 takes PB2 straight to ground, so it reads on PB2 whatever row is pulled.
+
+| Row \ sense | PC5 | PB1 | PB2 |
+|---|---|---|---|
+| PE7 | 1 | MENU | P1 |
+| PE8 | 2 | Up | P2 |
+| PE9 | 3 | Down | |
+| PE10 | 4 | 7 | |
+| PE11 | 5 | 8 | |
+| PE12 | 6 | 9 | |
+| PE13 | 0 | # | |
+| PE14 | * | EXIT | |
 
 ## 5. Before the probe is installed
 
