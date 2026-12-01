@@ -165,8 +165,114 @@ static void audio(bool on)
 
 // board.chip_reg: chip 0 is the AT1846S (page 0 or 1), for the debug link's register access. Writes go through the
 // driver's cache so it stays true
+// Chip 1, a bring-up aid: one MCU pin, page = port (0 PA .. 4 PE), reg = pin. A read gives the pin's input level in
+// bit 0 and its mode nibble in bits 11:8; a write sets 0 output low, 1 output high, 2 input floating, 3 input pull-up,
+// 4 input pull-down. Refused: the transmit path's pins (board_rf_safe), USB, SWD, the USB pull-up, and the baseband's
+// host port, supply and strap. PC6, PC7, PD1 and PD7 (set in the baseband's power-up on the family's other board, roles
+// unknown) are allowed: the baseband restarts itself if one upsets it
+static bool bench_pin_allowed(uint8_t port, uint8_t pin)
+{
+	static const uint16_t denied[5] = {
+		(1u << 4) | (1u << 5) | (1u << 8) | (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14),	// PA4 PA5 PA8 USB SWD
+		0,
+		(1u << 4) | (1u << 12),								// PC4, the baseband's strap PC12
+		(uint16_t)~((1u << 1) | (1u << 7)),						// PD but PD1, PD7: the host port and PD0
+		(1u << 2) | (1u << 6),								// PE2 (USB pull-up), PE6
+	};
+	return port < 5u && pin < 16u && !(denied[port] >> pin & 1u);
+}
+
+static gd32_gpio_t *const bench_ports[5] = { GPIOA, GPIOB, GPIOC, GPIOD, GPIOE };
+
+// The transmit-enable lines PC4 and PE6: low is the transmitter's off state on the family's radios (the AT-D868UV's
+// firmware drives them high only per transmitted burst; the other GD32 board's rf_safe drives PE6 low). A bench session
+// may set them low or floating, never high
+static bool bench_tx_line(uint8_t port, uint8_t pin)
+{
+	return (port == 2u && pin == 4u) || (port == 4u && pin == 6u);
+}
+
+static bool bench_pin(uint8_t port, uint8_t pin, uint32_t *val, bool write)
+{
+	if (bench_tx_line(port, pin) && (!write || *val == 0u || *val == 2u)) {
+		gd32_gpio_t *t = port == 2u ? GPIOC : GPIOE;
+		uint16_t tm = (uint16_t)(1u << pin);
+		if (write) {
+			if (*val == 0u) {
+				mcu_pin_out(t, tm, false, false);
+			} else {
+				mcu_pin_in(t, tm, MCU_PULL_NONE);
+			}
+		}
+		uint32_t tctl = pin < 8u ? t->CTL0 : t->CTL1;
+		*val = (mcu_pin_read(t, tm) ? 1u : 0u) | ((tctl >> ((pin & 7u) * 4u)) & 0xFu) << 8;
+		return true;
+	}
+	if (!bench_pin_allowed(port, pin)) {
+		return false;
+	}
+	gd32_gpio_t *g = bench_ports[port];
+	uint16_t m = (uint16_t)(1u << pin);
+	if (write) {
+		switch (*val) {
+		case 0: mcu_pin_out(g, m, false, false); break;
+		case 1: mcu_pin_out(g, m, true, false); break;
+		case 2: mcu_pin_in(g, m, MCU_PULL_NONE); break;
+		case 3: mcu_pin_in(g, m, MCU_PULL_UP); break;
+		case 4: mcu_pin_in(g, m, MCU_PULL_DOWN); break;
+		default: return false;
+		}
+	}
+	uint32_t ctl = pin < 8u ? g->CTL0 : g->CTL1;
+	*val = (mcu_pin_read(g, m) ? 1u : 0u) | ((ctl >> ((pin & 7u) * 4u)) & 0xFu) << 8;
+	return true;
+}
+
+// Chip 2, a bring-up aid: PA6 as TIMER2 channel 0's PWM, 12 bits at about 29 kHz (the AT-D868UV's "12-bit PWM, a
+// tuning voltage probably", hardware-anytone.md 4.3). A write sets the duty 0..4095; 0xFFFF releases PA6 to an input.
+// A read gives the duty, or 0xFFFF when released
+#define TUNE_TIMER		TIMER_BASE(2)	// GD32 TIMER2 (the STM32's TIM3), on APB1
+#define TUNE_TOP		4095u
+#define TIMER_CHCTL0_REG(b)	GD32_REG((b) + 0x18u)
+#define TIMER_CH0CV_REG(b)	GD32_REG((b) + 0x34u)
+static uint32_t tune_duty = 0xFFFFu;
+
+static void tune_set(uint32_t duty)
+{
+	if (duty > TUNE_TOP) {
+		mcu_pin_in(GPIOA, MCU_PIN(6), MCU_PULL_NONE);
+		TIMER_CTL0(TUNE_TIMER) = 0;
+		tune_duty = 0xFFFFu;
+		return;
+	}
+	if (tune_duty == 0xFFFFu) {
+		RCU_APB1EN |= 1u << 1;		// TIMER2
+		(void)RCU_APB1EN;
+		TIMER_CTL0(TUNE_TIMER) = 0;
+		TIMER_PSC(TUNE_TIMER) = 0;
+		TIMER_CAR(TUNE_TIMER) = TUNE_TOP;
+		TIMER_CHCTL0_REG(TUNE_TIMER) = (6u << 4) | (1u << 3);	// CH0: PWM mode 0, shadowed compare
+		TIMER_CHCTL2(TUNE_TIMER) = 1u << 0;			// CH0 output on
+		TIMER_SWEVG(TUNE_TIMER) = TIMER_SWEVG_UPG;
+		TIMER_CTL0(TUNE_TIMER) = TIMER_CTL0_CEN | (1u << 7);	// running, auto-reload shadowed
+		mcu_pin_af(GPIOA, MCU_PIN(6), 2, false);
+	}
+	TIMER_CH0CV_REG(TUNE_TIMER) = duty;
+	tune_duty = duty;
+}
+
 bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, bool write)
 {
+	if (chip == 2) {
+		if (write) {
+			tune_set(*val);
+		}
+		*val = tune_duty;
+		return true;
+	}
+	if (chip == 1) {
+		return bench_pin(page, reg, val, write);
+	}
 	if (chip != 0 || !rf_ok || page > 1u || reg > 0x7Fu) {
 		return false;
 	}
