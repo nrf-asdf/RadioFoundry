@@ -75,7 +75,22 @@ Each pin is listed only once the hardware has answered through it (pin-probe.md 
 | PF2, active low | PA14 | 1 | 2026-12-01 | The same, PF2 alone. PA14 is also SWD's SWCLK: a port that reads this key gives up SWD while it runs |
 | PF3 (top key), active low | PB2 | 1 | 2026-12-01 | The same, PF3 alone |
 | Channel knob, quadrature | PC8 / PC9 | 1 | 2026-12-01 | Each click toggles both lines a few ms apart. Clockwise: PC8 first on 3 of 3 clicks; anticlockwise: PC9 first on 3 of 3 (one contact bounce on PC9) |
-| Pulled up, no change seen | PB1, PC5, PA0 | 1 | 2026-12-01 | Stayed high through every key above: keypad sense lines on the 868 (PA0: power or wake), not yet driven |
+| Keypad matrix rows (pulled low in turn) | PE7–PE14 | 1b | 2026-12-01 | `matrix`: one row at a time pulled low (open drain), sense lines with pull-ups. Every front key closed exactly one pair, on two presses each, with the owner pressing one key at a time (table below). The rows are also the display's data bus on the 868 |
+| Keypad matrix sense, active low | PC5, PB1 | 1b | 2026-12-01 | As above |
+| Held low with no key | PA0 | 1b | 2026-12-01 | Low on every row with nothing pressed, and through every key: not a keypad line. Role unknown (the 868: power or wake input) |
+
+### 4.1 Keypad
+
+| Row \ sense | PC5 | PB1 |
+|---|---|---|
+| PE7 | 1 | MENU |
+| PE8 | 2 | Up |
+| PE9 | 3 | Down |
+| PE10 | 4 | 7 |
+| PE11 | 5 | 8 |
+| PE12 | 6 | 9 |
+| PE13 | 0 | # |
+| PE14 | * | EXIT |
 
 ## 5. Before the probe is installed
 
