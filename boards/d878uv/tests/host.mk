@@ -19,3 +19,11 @@ d878uvCalTest: $(HERE)d878uvCalTest.c $(HERE)../cal878.h
 
 run-boards:: d878uvCalTest
 	./d878uvCalTest
+
+# The LED's colors on their pins (leds.h)
+TESTS   += d878uvLedTest
+d878uvLedTest: $(HERE)d878uvLedTest.c $(HERE)../leds.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -I$(dir $<)../../../hal -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvLedTest
+	./d878uvLedTest
