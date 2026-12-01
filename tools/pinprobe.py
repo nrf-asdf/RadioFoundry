@@ -267,7 +267,7 @@ def confirm(what, yes):
 
 def open_port(path):
     import serial
-    return serial.Serial(path, 921600, timeout=0.05)
+    return serial.Serial(path, 921600, timeout=0.05, exclusive=True)	# one program per port
 
 
 def self_test():
