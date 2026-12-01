@@ -40,6 +40,20 @@ static bool bus_data_in(void)
 	return mcu_pin_read(PIN_RF_SDIO);
 }
 
+// Each register frame with interrupts masked: the radio task and the debug link's task both use the bus, and a task
+// switch inside a frame corrupted the other's read (measured: 1 read in 400 of 0x30 came back 0xFFFF)
+static uint32_t bus_crit_enter(void)
+{
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	return primask;
+}
+
+static void bus_crit_exit(uint32_t saved)
+{
+	__set_PRIMASK(saved);
+}
+
 static const rfbus_3w_pins_t pins = {
 	.cs = bus_cs,
 	.clk = bus_clk,
@@ -47,6 +61,8 @@ static const rfbus_3w_pins_t pins = {
 	.data_release = bus_data_release,
 	.data_in = bus_data_in,
 	.delay_us = hal_delay_us,
+	.crit_enter = bus_crit_enter,
+	.crit_exit = bus_crit_exit,
 	.delay_ms = hal_delay_ms,
 	.fast = false,		// not checked at speed on this radio
 };
