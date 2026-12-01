@@ -1,0 +1,68 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 The RadioFoundry Authors -->
+
+# AT-D878UVII Plus bring-up and provenance record
+
+The AT-D878UV family has no RadioFoundry board yet. This page records the bring-up of one AT-D878UVII Plus and, for
+every fact it adds, where that fact came from. It is the clean-room evidence for the port: the pin map is measured
+on the radio with the pin probe ([pin-probe.md](../spec/pin-probe.md)), not taken from the vendor firmware.
+
+Hardware facts: [hardware-anytone.md](../spec/hardware-anytone.md). The work builds on the AT-D578UV port (branch
+`d578uv-bringup`, issue #291), whose platform, baseband driver, NAND storage and update tool the 878 shares.
+
+## 1. The radio
+
+| Item | Value | How it was found |
+|---|---|---|
+| PC-mode identity | model `D878UV2`, hardware byte 0, version `V101` | `PROGRAM`, `02`, `END` on the USB port (session 1) |
+| USB | GD32 CDC device, VID:PID 28e9:018a | the host's USB device list |
+| Factory record | model, a 16-character serial, a manufacture date (2025) | PC-mode read of 0x02F80000 (session 2) |
+| Stock firmware version | to record from the radio's own menu | — |
+
+## 2. Inputs
+
+What this bring-up used, and what it did not.
+
+| Used | Clean-room standing |
+|---|---|
+| `docs/spec/hardware-anytone.md`, `codeplug-stock-anytone.md`, `modem-sct.md`, `stub-gd32f30x.md` | Repository specs, written for implementers |
+| RadioFoundry source on `main` and `d578uv-bringup` | MIT, this project |
+| The AT-D868UV pin map (hardware-anytone.md 4) as the probe's first hypothesis | Spec-side prose. The 868 → 878 conversion cited there (an 878 image runs on 868 hardware) is why it is the first guess. Every pin taken from it is re-measured on this radio before it is recorded (section 4) |
+| GD32F30x, SPI NAND, AT1846S, ST7735S and SCT3258 datasheets | Public datasheets |
+| Web searches for a public AT-D878UV schematic or service manual | None found (2026-12-01). No result was opened |
+| Measurements on this radio (sections 3 and 4) | Observation of the hardware |
+
+| Not used | |
+|---|---|
+| The vendor firmware (any `.CDD` image, the bootloader, the baseband image) | Not downloaded or opened in this work. A stock image needed to restore the radio is written by the update tool as an opaque file |
+| Disassembly or decompilation of anything | None |
+| SWD register snapshots of the vendor firmware running | None (pin-probe.md 1) |
+| Another aftermarket firmware's or GPL code | None |
+
+The work is done by the radio's owner. The work's inputs are the
+same list: it was not given, and did not open, anything in the "Not used" table.
+
+## 3. Sessions
+
+Every session that talked to the radio. Dumps and reads stay with the owner, outside the repository (AGENTS.md rule 2).
+
+| # | Date (UTC+13) | What | Writes to the radio | Result |
+|---|---|---|---|---|
+| 1 | 2026-12-01 | PC mode: `PROGRAM`, identity `02`, `END` | none | Identity (section 1). `END` restarts the radio; it is back on USB in about 10 s |
+| 2 | 2026-12-01 | PC-mode reads: 0x02F60000 and 0x02F80000 (2 KB each), the block markers, 0x02501000 and 0x02521000 | none | The calibration block and the factory record (hardware-anytone.md 4.4) |
+| 3 | 2026-12-01 | PC-mode read of 0x00000000–0x03000000 (48 MB, 16-byte reads, 32 min) | none | The stock codeplug backup; decoded with codeplug-stock-anytone.md: 7 zones, 42 channels, 9 contacts, all consistent |
+
+## 4. Pin map
+
+Each pin is listed only once the hardware has answered through it (pin-probe.md 3). Hypothesis: the 868 map.
+
+| Role | Pin | Step | Date | Evidence |
+|---|---|---|---|---|
+| USB D-/D+ | PA11 / PA12 | — | 2026-12-01 | The MCU's only USB device pins (GD32F30x datasheet); the radio enumerates |
+
+## 5. Before the probe is installed
+
+1. The stock firmware version from the radio's menu, and the matching vendor package, for the restore.
+2. A codeplug backup in a format a known tool writes back (the vendor CPS or dmrconf), beside the session 3 dump.
+3. A dummy load on the antenna connector.
+4. The owner's go-ahead for the install.
