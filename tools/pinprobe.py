@@ -16,6 +16,9 @@
     pinprobe.py lcd-fill --port P --data PE7 --dc PIN --cs PIN --wr PIN --rd PIN --rst PIN [--light PIN] --color RGB565
                                                                   a display controller on an 8-bit 8080 bus: datasheet
                                                                   init (ST7735S command set), then one color
+    pinprobe.py sct-boot --port P --stock FILE.CDD --deny PIN,...  an SCT3258 on the 868's host port pins: reset, the
+                                                                  boot block from the user's own stock file (by its
+                                                                  hash, never shown or kept), then the chip's answer
     pinprobe.py reset --port P                                    restart the probe
     pinprobe.py --self-test
 
@@ -27,6 +30,7 @@ The install and restore commands use the AnyTone update protocol (tools/rfoundry
 be in its update mode, and its model answer must be the one given with --model, or nothing is written.
 """
 import argparse
+import hashlib
 import os
 import struct
 import sys
@@ -401,6 +405,96 @@ def lcd_fill(pr, bus, rst, light, color, width, height, hold, out=print):
         pr.allow([])
 
 
+class HostPort:
+    """An SCT3258 host port (docs/spec/modem-sct.md 8), Intel mode, bit-banged: data on 8 pins in a row from `data`,
+    chip select, write and read strobes (active low) and HOBIB (low: a word waits)"""
+
+    def __init__(self, pr, data, cs, wr, rd, hobib):
+        self.pr, self.cs, self.wr, self.rd, self.hobib = pr, cs, wr, rd, hobib
+        self.port, self.shift = data
+        self.data = [(self.port, self.shift + i) for i in range(8)]
+
+    def data_dir(self, bt, out):
+        for pn in self.data:
+            bt.mode(pn, M_OUT_PP if out else M_PULLUP)
+
+    def write(self, buf, chunk=40):
+        """CS low for the whole transfer; per byte WR low, the data, WR high (as boards/d578uv/modem_d578uv.c)"""
+        bt = Batch()
+        self.data_dir(bt, True)
+        bt.level(self.cs, 0)
+        self.pr.run(bt)
+        for i in range(0, len(buf), chunk):
+            bt = Batch()
+            for v in buf[i:i + chunk]:
+                bt.level(self.wr, 0).delay(1)
+                hi, lo = v << self.shift, (~v & 0xFF) << self.shift
+                if hi:
+                    bt.b += bytes([ord("H"), self.port]) + struct.pack("<H", hi)
+                if lo:
+                    bt.b += bytes([ord("L"), self.port]) + struct.pack("<H", lo)
+                bt.delay(1).level(self.wr, 1).delay(1)
+            self.pr.run(bt)
+        bt = Batch().level(self.cs, 1)
+        self.data_dir(bt, False)
+        self.pr.run(bt)
+
+    def waiting(self):
+        return not self.pr.run(Batch().read(self.hobib[0]))[0] >> self.hobib[1] & 1
+
+    def read_word(self):
+        bt = Batch()
+        for _ in range(2):
+            bt.level(self.cs, 0).level(self.rd, 0).delay(1).read(self.port).level(self.rd, 1).level(self.cs, 1).delay(1)
+        return bytes(w >> self.shift & 0xFF for w in self.pr.run(bt))
+
+
+def sct_boot(pr, hp, supply, pc6, strap, rstn, low_pins, block, wait_s=5.0, out=print):
+    """The AT-D578UV board's measured power-up (boards/d578uv/modem_d578uv.c hpi_reset), the boot block, then every
+    word the chip offers until it goes quiet. Returns the bytes read"""
+    ctl = [supply, pc6, strap, rstn, hp.cs, hp.wr, hp.rd] + list(low_pins)
+    pr.allow(ctl + hp.data + [hp.hobib])
+    try:
+        bt = Batch()
+        for pn in ctl:
+            bt.level(pn, 0).mode(pn, M_OUT_PP)
+        hp.data_dir(bt, True)
+        for pn in hp.data:
+            bt.level(pn, 0)
+        pr.run(bt)
+        time.sleep(0.3)				# supply and lines low: the chip starts from cold
+        bt = Batch()
+        hp.data_dir(bt, False)
+        for pn in (supply, hp.cs, hp.wr, hp.rd, pc6):
+            bt.level(pn, 1)
+        bt.mode(hp.hobib, M_PULLUP)
+        pr.run(bt)
+        time.sleep(0.1)
+        pr.run(Batch().level(rstn, 1))
+        time.sleep(0.1)
+        pr.run(Batch().level(rstn, 0))
+        time.sleep(0.5)
+        pr.run(Batch().level(rstn, 1).mode(strap, M_PULLDOWN))	# the chip latched the strap low: Intel bus
+        time.sleep(0.1)
+        out("reset done; HOBIB %s before the block" % ("low (a word waits)" if hp.waiting() else "high (idle)"))
+        t0 = time.monotonic()
+        hp.write(block)
+        out("boot block sent (%d bytes, SHA-256 %s...) in %.1f s" % (len(block), hashlib.sha256(block).hexdigest()[:8],
+                                                                   time.monotonic() - t0))
+        got = b""
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end:
+            if hp.waiting():
+                got += hp.read_word()
+                end = max(end, time.monotonic() + 0.3)
+            else:
+                time.sleep(0.005)
+        out("the chip answered %d bytes after %.2f s: %s" % (len(got), time.monotonic() - t0, got.hex(" ") or "nothing"))
+        return got
+    finally:
+        pr.allow([])
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # install and restore, through the vendor update mode
 
@@ -511,6 +605,19 @@ def main(argv=None):
     s.add_argument("--row", required=True)
     s.add_argument("--seconds", type=int, default=300)
     s.add_argument("--deny", required=True)
+    s = cmd("sct-boot")
+    s.add_argument("--stock", required=True, help="the radio's own stock .CDD: the boot block is found in it by hash")
+    s.add_argument("--data", default="PD8")
+    s.add_argument("--cs", default="PD2")
+    s.add_argument("--wr", default="PD3")
+    s.add_argument("--rd", default="PD4")
+    s.add_argument("--hobib", default="PD5")
+    s.add_argument("--rstn", default="PD6")
+    s.add_argument("--supply", default="PA8")
+    s.add_argument("--pc6", default="PC6", help="the line the reset sequence holds high")
+    s.add_argument("--strap", default="PC12")
+    s.add_argument("--low", default="PD1,PD7,PC7", help="lines the reset sequence holds low")
+    s.add_argument("--deny", required=True)
     s = cmd("drive")
     s.add_argument("--pin", required=True)
     s.add_argument("--level", type=int, choices=(0, 1), required=True)
@@ -588,6 +695,12 @@ def main(argv=None):
             matrix(pr, pins(a.rows), pins(a.sense), a.seconds)
         elif a.cmd == "row-scan":
             row_scan(pr, pin(a.row), a.seconds)
+        elif a.cmd == "sct-boot":
+            from rfoundry import modemboot
+            with open(a.stock, "rb") as f:
+                block = modemboot.find(f.read())
+            hp = HostPort(pr, pin(a.data), pin(a.cs), pin(a.wr), pin(a.rd), pin(a.hobib))
+            sct_boot(pr, hp, pin(a.supply), pin(a.pc6), pin(a.strap), pin(a.rstn), pins(a.low), block)
         elif a.cmd == "drive":
             drive(pr, pin(a.pin), a.level, a.seconds)
         elif a.cmd == "lcd-fill":

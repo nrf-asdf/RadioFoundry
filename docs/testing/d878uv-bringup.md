@@ -37,7 +37,7 @@ What this bring-up used, and what it did not.
 
 | Not used | |
 |---|---|
-| The vendor firmware (any `.CDD` image, the bootloader, the baseband image) | Never opened, searched or disassembled. The owner downloaded the stock package for the restore (section 1); the assistant copied it beside the backups at the owner's request, hashed the files, and read only the `.CDI` load fields and the `.spi` model names. The `.CDD` is handed to the update tool as an opaque file |
+| The vendor firmware (any `.CDD` image, the bootloader, the baseband image) | Never opened, searched or disassembled. The owner downloaded the stock package for the restore (section 1); the assistant copied it beside the backups at the owner's request, hashed the files, and read only the `.CDI` load fields and the `.spi` model names. The `.CDD` is handed to the update tool as an opaque file. One exception, decided by the owner on 2026-12-01 for the baseband step: `pinprobe.py sct-boot` takes the SCT3258 boot block from the `.CDD` the way every RadioFoundry install does (`modemboot.find`: a search for the block's first bytes, accepted only if the 2048 bytes match SHA-256 `743515b9…`, hardware-anytone.md 2.2), and writes it to the chip. It is held in memory only, never shown, saved or committed, and nothing else in the file is read |
 | Disassembly or decompilation of anything | None |
 | SWD register snapshots of the vendor firmware running | None (pin-probe.md 1) |
 | Another aftermarket firmware's or GPL code | None |
