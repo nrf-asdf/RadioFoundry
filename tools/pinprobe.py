@@ -19,6 +19,8 @@
     pinprobe.py sct-boot --port P --stock FILE.CDD --deny PIN,...  an SCT3258 on the 868's host port pins: reset, the
                                                                   boot block from the user's own stock file (by its
                                                                   hash, never shown or kept), then the chip's answer
+    pinprobe.py i2c-scan --port P --scl PIN --sda PIN --deny PIN,...        which 7-bit addresses ACK (address only)
+    pinprobe.py i2c-read --port P --scl PIN --sda PIN --addr A --reg R [--count N] --deny PIN,...
     pinprobe.py reset --port P                                    restart the probe
     pinprobe.py --self-test
 
@@ -405,6 +407,67 @@ def lcd_fill(pr, bus, rst, light, color, width, height, hold, out=print):
         pr.allow([])
 
 
+class I2C:
+    """A bit-banged I2C master on two open-drain pins: the probe only ever pulls a line low or lets it go"""
+
+    def __init__(self, pr, scl, sda, us=5):
+        self.pr, self.scl, self.sda, self.us = pr, scl, sda, us
+
+    def start_bus(self):
+        self.pr.allow([self.scl, self.sda])
+        self.pr.run(Batch().level(self.scl, 1).level(self.sda, 1).mode(self.scl, M_OUT_OD).mode(self.sda, M_OUT_OD)
+                    .delay(50))
+
+    def idle(self):
+        w = self.pr.run(Batch().read(self.scl[0]).read(self.sda[0]))
+        return w[0] >> self.scl[1] & 1, w[1] >> self.sda[1] & 1
+
+    def _start(self, bt):
+        bt.level(self.sda, 1).level(self.scl, 1).delay(self.us).level(self.sda, 0).delay(self.us).level(self.scl, 0)
+
+    def _stop(self, bt):
+        bt.level(self.sda, 0).delay(self.us).level(self.scl, 1).delay(self.us).level(self.sda, 1).delay(self.us)
+
+    def _write(self, bt, v):
+        for i in range(8):
+            bt.level(self.sda, v >> (7 - i) & 1).delay(self.us).level(self.scl, 1).delay(self.us).level(self.scl, 0)
+        bt.level(self.sda, 1).delay(self.us).level(self.scl, 1).delay(self.us).read(self.sda[0]).level(self.scl, 0)
+
+    def _read(self, bt, ack):
+        bt.level(self.sda, 1)
+        for _ in range(8):
+            bt.delay(self.us).level(self.scl, 1).delay(self.us).read(self.sda[0]).level(self.scl, 0)
+        bt.level(self.sda, 0 if ack else 1).delay(self.us).level(self.scl, 1).delay(self.us).level(self.scl, 0)
+        bt.level(self.sda, 1)
+
+    def _bit(self, w):
+        return w >> self.sda[1] & 1
+
+    def probe(self, addr):
+        bt = Batch()
+        self._start(bt)
+        self._write(bt, addr << 1)
+        self._stop(bt)
+        return self._bit(self.pr.run(bt)[0]) == 0
+
+    def read_regs(self, addr, reg, count):
+        """Write the register number, repeated START, read `count` bytes. None if the address or register isn't ACKed"""
+        bt = Batch()
+        self._start(bt)
+        self._write(bt, addr << 1)
+        self._write(bt, reg)
+        self._start(bt)
+        self._write(bt, addr << 1 | 1)
+        for i in range(count):
+            self._read(bt, i < count - 1)
+        self._stop(bt)
+        w = self.pr.run(bt)
+        if any(self._bit(x) for x in w[:3]):
+            return None
+        data = w[3:]
+        return bytes(sum(self._bit(data[8 * k + i]) << (7 - i) for i in range(8)) for k in range(count))
+
+
 class HostPort:
     """An SCT3258 host port (docs/spec/modem-sct.md 8), Intel mode, bit-banged: data on 8 pins in a row from `data`,
     chip select, write and read strobes (active low) and HOBIB (low: a word waits)"""
@@ -634,6 +697,15 @@ def main(argv=None):
     s.add_argument("--strap", default="PC12")
     s.add_argument("--low", default="PD1,PD7,PC7", help="lines the reset sequence holds low")
     s.add_argument("--deny", required=True)
+    for name in ("i2c-scan", "i2c-read"):
+        s = cmd(name)
+        s.add_argument("--scl", required=True)
+        s.add_argument("--sda", required=True)
+        s.add_argument("--deny", required=True)
+        if name == "i2c-read":
+            s.add_argument("--addr", type=lambda v: int(v, 0), required=True)
+            s.add_argument("--reg", type=lambda v: int(v, 0), default=0)
+            s.add_argument("--count", type=int, default=2)
     s = cmd("drive")
     s.add_argument("--pin", required=True)
     s.add_argument("--level", type=int, choices=(0, 1), required=True)
@@ -717,6 +789,22 @@ def main(argv=None):
                 block = modemboot.find(f.read())
             hp = HostPort(pr, pin(a.data), pin(a.cs), pin(a.wr), pin(a.rd), pin(a.hobib))
             sct_boot(pr, hp, pin(a.supply), pin(a.pc6), pin(a.strap), pin(a.rstn), pins(a.low), block)
+        elif a.cmd in ("i2c-scan", "i2c-read"):
+            bus = I2C(pr, pin(a.scl), pin(a.sda))
+            try:
+                bus.start_bus()
+                scl_lvl, sda_lvl = bus.idle()
+                print("idle, released: SCL %d, SDA %d%s" % (scl_lvl, sda_lvl, "" if scl_lvl and sda_lvl else
+                      "  (a line not high: no pull-up, or held low; nothing more sent)"))
+                if scl_lvl and sda_lvl:
+                    if a.cmd == "i2c-scan":
+                        found = [x for x in range(0x08, 0x78) if bus.probe(x)]
+                        print("ACK at:", " ".join("0x%02X" % x for x in found) or "none")
+                    else:
+                        r = bus.read_regs(a.addr, a.reg, a.count)
+                        print("0x%02X reg 0x%02X ->" % (a.addr, a.reg), r.hex(" ") if r is not None else "no ACK")
+            finally:
+                pr.allow([])
         elif a.cmd == "drive":
             drive(pr, pin(a.pin), a.level, a.seconds)
         elif a.cmd == "lcd-fill":

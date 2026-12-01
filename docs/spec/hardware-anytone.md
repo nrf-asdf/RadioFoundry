@@ -268,7 +268,7 @@ of this table is what the handhelds still need.
 2. **The unidentified 868 outputs** (4.3) and the DAC and PWM roles. Next step: confirm on the radio with a meter.
 3. **878 pin map**: being measured on an AT-D878UVII Plus with the pin probe ([pin-probe.md](pin-probe.md)); the
    confirmed pins are in [the bring-up record](../testing/d878uv-bringup.md). So far the 868's NAND and AT1846S pins
-   hold, and PE2 switches the USB pull-up. The 878 has a larger display. The 578's (GD32F303 radios) is in its
+   hold, and PE2 switches the USB pull-up. The I2C pins are the other way round on the 878UVII: SDA PB6, SCL PB7. The 878 has a larger display. The 578's (GD32F303 radios) is in its
    board files (`boards/d578uv/pins.h`).
 4. **The .CDD format**: plain, a Cortex-M image linked at 0x08004000 (868/878) or 0x08006000 (578). Still open:
    the 878 trailer after the stated length, how the identity check works, and whether the vendor update mode loads
