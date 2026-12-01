@@ -449,6 +449,21 @@ class HostPort:
         return bytes(w >> self.shift & 0xFF for w in self.pr.run(bt))
 
 
+def runs(b, word=2):
+    """Bytes as hex words, a word repeated more than 3 times shown once with its count"""
+    w = [b[i:i + word] for i in range(0, len(b), word)]
+    out, i = [], 0
+    while i < len(w):
+        j = i
+        while j < len(w) and w[j] == w[i]:
+            j += 1
+        out.append(w[i].hex(" ") + (" (x%d)" % (j - i) if j - i > 3 else ""))
+        if j - i <= 3:
+            out += [w[i].hex(" ")] * (j - i - 1)
+        i = j
+    return " | ".join(out)
+
+
 def sct_boot(pr, hp, supply, pc6, strap, rstn, low_pins, block, wait_s=5.0, out=print):
     """The AT-D578UV board's measured power-up (boards/d578uv/modem_d578uv.c hpi_reset), the boot block, then every
     word the chip offers until it goes quiet. Returns the bytes read"""
@@ -489,7 +504,7 @@ def sct_boot(pr, hp, supply, pc6, strap, rstn, low_pins, block, wait_s=5.0, out=
                 end = max(end, time.monotonic() + 0.3)
             else:
                 time.sleep(0.005)
-        out("the chip answered %d bytes after %.2f s: %s" % (len(got), time.monotonic() - t0, got.hex(" ") or "nothing"))
+        out("the chip answered %d bytes after %.2f s: %s" % (len(got), time.monotonic() - t0, runs(got) or "nothing"))
         return got
     finally:
         pr.allow([])
@@ -567,6 +582,7 @@ def self_test():
         pass
     else:
         raise AssertionError("an image for another base")
+    assert runs(bytes.fromhex("0066" * 5 + "0084a961")) == "00 66 (x5) | 00 84 | a9 61", runs(bytes.fromhex("0066" * 5 + "0084a961"))
     print("pinprobe self-test passed")
 
 
