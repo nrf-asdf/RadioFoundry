@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
-// AT-D878UVII Plus: the core's storage map on the NAND. The same layout as the AT-D578UV's (2 Gbit NAND, RadioFoundry's
-// own block range at the top); not in use until NAND_STORAGE is written and the range is confirmed erased on this radio
+// AT-D878UVII Plus: the core's storage map on the NAND. The family's layout for a 2 Gbit NAND (RadioFoundry's own block
+// range at the top); not in use until NAND_STORAGE is written and the range is confirmed erased on this radio
 // (config.mk; docs/testing/d878uv-bringup.md)
 #include "d878uv.h"
 

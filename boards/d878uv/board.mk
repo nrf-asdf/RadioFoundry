@@ -8,7 +8,7 @@ MCU        := gd32f303
 # The image starts where the vendor bootloader starts the application (the stock 4.00 .CDI's load address)
 APP_BASE   := 0x08004000
 BOARD_T_NAME := AT-D878UV
-# Task stacks as the AT-D578UV's until make stack-check sizes this board's chains
+# Task stacks as the other GD32F303 board's until make stack-check sizes this board's chains
 MCU_DEFS   += -DUI_TASK_STACK_WORDS=538 -DSTART_TASK_STACK=720 -DRADIO_TASK_STACK=642 -DHOSTLINK_TASK_STACK=612
 BOARD_DIRS := boards/d878uv
 # The 160x128 panel in 16 colors: the 4 bpp frame buffer is 10240 B and 128 rows

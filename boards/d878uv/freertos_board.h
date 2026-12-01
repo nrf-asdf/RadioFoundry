@@ -7,7 +7,7 @@
 #include "config.h"
 
 #if CONFIG_DMR
-// 96 KB of RAM, no CCM, as the AT-D578UV: the same heap until this board's tasks view says otherwise
+// 96 KB of RAM, no CCM: a 22 KB heap until this board's tasks view says otherwise
 #define configTOTAL_HEAP_SIZE	(22 * 1024)
 #endif
 

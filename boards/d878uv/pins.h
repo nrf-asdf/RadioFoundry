@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
 // AnyTone AT-D878UVII Plus pin map, each pin measured on a radio with the pin probe (docs/testing/d878uv-bringup.md
-// section 4: the evidence for every line). Each pin is a port and a bit mask. Names follow the AT-D578UV's where the
-// role is the same, so the AnyTone family's bus glue reads either board's pins.h
+// section 4: the evidence for every line). Each pin is a port and a bit mask. Names are the AnyTone family's where the
+// role is the same, so its bus glue reads this pins.h
 #ifndef D878UV_PINS_H
 #define D878UV_PINS_H
 
@@ -22,7 +22,7 @@
 #define PIN_LCD_RD		GPIOE, MCU_PIN(15)
 #define PIN_BACKLIGHT		GPIOB, MCU_PIN(0)	// high = on
 
-// SPI NAND, bit-banged, mode 0 (the clock is PB14 and the data out PB15 here: the AT-D578UV has them the other way)
+// SPI NAND, bit-banged, mode 0 (the clock is PB14 and the data out PB15: the ID answers only this way round)
 #define PIN_NAND_CS		GPIOB, MCU_PIN(8)
 #define PIN_NAND_CLK		GPIOB, MCU_PIN(14)
 #define PIN_NAND_MOSI		GPIOB, MCU_PIN(15)

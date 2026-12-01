@@ -848,6 +848,41 @@ without audio:
 
 An AT32 radio can still get its original firmware back: `rfoundry restore-stock FW.CDD --board d578uva`, where the
 `.CDD` is an AT32 build, or the installer's restore task on the AT-D578UV.
+## AnyTone AT-D878UVII Plus
+
+In bring-up on one radio. **Receive only**: the radio refuses to transmit on every band until the transmit path is
+measured. The display, keys, storage and receivers are being brought up. The pin map and every check made on the radio
+are in the [bring-up record](../testing/d878uv-bringup.md).
+
+### Installing on the AT-D878UVII Plus
+
+Back up the codeplug with the manufacturer's CPS first: installing the manufacturer's firmware again erases it.
+
+1. Turn the radio off and connect the USB cable.
+2. Hold PTT and PF3 (the key on top) and turn the radio on, still holding the keys. Release them when the red LED
+   blinks.
+3. Run `rfoundry flash --board d878uv --stock <the stock .CDD>`. The tool writes only to a radio that answers model
+   D878UV2.
+
+To go back, write the manufacturer's firmware file the same way (`rfoundry restore-stock`), then the codeplug with the
+manufacturer's CPS.
+
+### AT-D878UVII Plus keys
+
+| Key | Press | Hold |
+|---|---|---|
+| P1 | Quick menu | Next zone |
+| P2 | Context menu | Context menu |
+| MENU | Select | Key lock |
+| EXIT | Back | Back |
+| Up, Down | Navigate | Navigate |
+| PF1 | Monitor | Monitor |
+| PF2 | Power level | Power level |
+| PF3 | VFO / channel | Copy to VFO |
+| 0-9, *, # | Digits, text | |
+
+PF1-PF3 can be changed in Settings > Keys.
+
 ## Retevis RT10
 
 A handheld for 902-928 MHz with a 16-position channel knob, two side keys and no display. FM receive with CTCSS
