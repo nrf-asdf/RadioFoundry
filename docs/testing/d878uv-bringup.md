@@ -34,6 +34,8 @@ What this bring-up used, and what it did not.
 | The AT-D868UV pin map (hardware-anytone.md 4) as the probe's first hypothesis | Spec-side prose. The 868 → 878 conversion cited there (an 878 image runs on 868 hardware) is why it is the first guess. Every pin taken from it is re-measured on this radio before it is recorded (section 4) |
 | GD32F30x, SPI NAND, AT1846S, ST7735S and SCT3258 datasheets | Public datasheets |
 | Web searches for a public AT-D878UV schematic or service manual | None found (2026-12-01). No result was opened |
+| The RDA1846 datasheet (RDA Microelectronics, spec v1.2e), for the AT1846S's receive path | Public datasheet: one RF input, an external antenna switch expected; no register map (that is in a separate programming guide, not obtained) |
+| A search for permissively licensed AT1846S code (GitHub, licence metadata read first) | Only `ae7pb/radio-inator` (Apache-2.0, 2015, not a fork) qualified; its own `radio-inator.c` was read and holds no RDA1846 register code. Not read: GPL or unlicensed projects (OpenGD77 and forks, `phishman/RDA1846`, `thaaraak/rda1846`, `bg7ibq/uv5r`), and the GPL library bundled in `radio-inator` |
 | Measurements on this radio (sections 3 and 4) | Observation of the hardware |
 
 | Not used | |
