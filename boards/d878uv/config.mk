@@ -8,6 +8,7 @@ BOARD_UNSUPPORTED += FONT_XL	# the 160x128 panel is too small for the large font
 BOARD_NOT_WRITTEN += DMR	# the SCT3258 glue comes after the display, keys and NAND
 BOARD_NOT_WRITTEN += GPS	# the GPS supply and port aren't measured on this radio
 BOARD_NOT_WRITTEN += BCAST_FM	# the RDA5807-family receiver answers on I2C; its driver isn't wired up yet
-BOARD_NOT_WRITTEN += NAND_STORAGE	# the NAND range RadioFoundry may use isn't confirmed on this radio yet
+# The core's storage in RadioFoundry's own NAND range (nand_store_cfg.h: measured erased on the radio)
+CONFIG_NAND_STORAGE ?= y
 BOARD_NOT_WRITTEN += GPS_SKY	# needs GPS (above)
 BOARD_NOT_WRITTEN += BT_PTT	# the Bluetooth/APRS daughter board's link isn't measured on this radio

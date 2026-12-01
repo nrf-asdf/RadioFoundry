@@ -4,6 +4,7 @@
 #include "board.h"
 #include "config.h"
 #include "d878uv.h"
+#include "../anytone_family/nand_store.h"
 #include "pins.h"
 #include "mcu_io.h"
 #include "hal_time.h"
@@ -75,6 +76,9 @@ const board_t board = {
 	.host_port = &usb_cdc_stream,	// the debug link and CPS on the USB serial port
 #endif
 	.system = &mcu_system,
+#if CONFIG_NAND_STORAGE
+	.flash = &nand_store_flash,
+#endif
 #if CONFIG_DIAG
 	.diag_line = d878uv_diag_line,
 #endif
@@ -105,5 +109,9 @@ void board_early_init(void)
 void board_init(void)
 {
 	d878uv_power.init();
-	d878uv_nand_init();	// read only: the calibration and the storage range's survey (diag)
+	d878uv_nand_init();	// the calibration, read only
+#if CONFIG_NAND_STORAGE
+	// The core's storage: mounted before storage_init reads it. Without it the radio runs on the default settings
+	nand_store_flash.init();
+#endif
 }

@@ -14,5 +14,7 @@ MCU_DEFS   += $(D878UV_DEFS)
 # Task stacks as the other GD32F303 board's until make stack-check sizes this board's chains
 MCU_DEFS   += -DUI_TASK_STACK_WORDS=538 -DSTART_TASK_STACK=720 -DRADIO_TASK_STACK=642 -DHOSTLINK_TASK_STACK=612
 BOARD_DIRS := boards/d878uv boards/anytone_family drivers/display/st7735 drivers/flash/spi_nand drivers/input/quadrature
+# The core's storage on the NAND, with CONFIG_NAND_STORAGE
+BOARD_NAND_DIRS := drivers/flash/nand_sectors drivers/flash/nand_blocks
 # The 160x128 panel in 16 colors: the 4 bpp frame buffer is 10240 B and 128 rows
 MCU_DEFS   += -DGFX_INDEXED=1 -DGFX_FB_BYTES=10240u -DGFX_MAX_ROWS=128u

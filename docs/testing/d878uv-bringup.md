@@ -56,6 +56,8 @@ Every session that talked to the radio. Dumps and reads stay with the owner, out
 | 2 | 2026-12-01 | PC-mode reads: 0x02F60000 and 0x02F80000 (2 KB each), the block markers, 0x02501000 and 0x02521000 | none | The calibration block and the factory record (hardware-anytone.md 4.4) |
 | 3 | 2026-12-01 | PC-mode read of 0x00000000–0x03000000 (48 MB, 16-byte reads, 32 min) | none | The stock codeplug backup; decoded with codeplug-stock-anytone.md: 7 zones, 42 channels, 9 contacts, all consistent |
 | 5 | 2026-12-01 | `pinprobe.py install`, the probe built with no USB pull-up pin (SHA-256 `cce89b99…25dec8`) | the probe, 4,828 bytes at 0x08004000 | Every frame and the end confirmed; the radio restarted. Then nothing: no USB device, a blank screen, no LED, also after a power cycle. Cause: the probe drove no pin, and the USB core needs the board to switch on the D+ pull-up. Next: the probe with `USB_PULLUP=PE2:1` (the AT-D578UV's pull-up pin; PE2 is an output of unknown role on the 868) |
+| 26 | 2026-12-01 | The d878uv build with storage at blocks 1792–2047 | RadioFoundry; its storage in blocks 1792–2047 | Mounted (27 MB, the sector layer's first block in use). The channel set to 3 over the debug link (4 writes), the radio switched off and on by the owner: back on channel 3. The calibration read as before |
+| 21–25 | 2026-12-01 | d878uv builds with storage on (range 1024+256, then the evidence builds) | RadioFoundry: nothing written in the NAND (the storage layer refused its range) | (21–22) the layer refused 16 blocks as foreign: block 1248's last page has `55` at column 2044, a stock pair marker; the first and last pages of every block judged by the layer's rule: 573 blank, 663 erased but for that marker, longest run 1736–1791. (23) a survey in `board_init` with the watchdog unfed restarted the radio in a loop; fed per block. (25) with the factory mark counted blank: 1,136 blank, longest run 1731–2047 |
 | 20 | 2026-12-01 | The d878uv build with the storage range's page check | RadioFoundry | Blocks 1024–1279: all 16,384 pages erased, no block marked bad. The knob with the lines as (B, A): clockwise counts +1, +2, +3 (forward) |
 | 17–19 | 2026-12-01 | d878uv builds with the NAND read only (no write window) and bring-up diagnostics | RadioFoundry | (17) every block of 1792–2047 begins with non-0xFF bytes: block 1792 reads `55` repeated (ECC passing). Ten 0x55 bytes at a block's start is the factory's block-test mark on the other GD32 AnyTone board (the rest of the block erased); whether these blocks hold more than that mark is not checked. The calibration's strict read failed: its pages report an uncorrectable ECC status while their bytes are right (programmed with ECC off, inferred). (19) The calibration read past ECC: valid marker, band points 440.125 / 155.125 MHz, 1 page with an ECC failure. The whole chip, first and last page of every block: 1,062 erased, 603 with data, 383 failing a strict read; the longest erased run is blocks 680–1367 |
 | 16 | 2026-12-01 | The d878uv build with keys and knob (one install stopped part way: the radio stayed in update mode, a USB replug, written again). Every key pressed once by the owner, `input.raw_keys` read over the debug link every 20 ms | RadioFoundry | PTT, PF1, PF2, PF3, P1, P2 and all 16 keypad keys each reported alone, by name, no ghost or double; PF3 never as P1/P2. The screen stayed clean throughout (owner). The knob: 3 detents each way, 0 illegal steps, but clockwise counted backward: the decoder now takes the lines as (B, A) (to check on the next install) |
@@ -114,12 +116,17 @@ Each pin is listed only once the hardware has answered through it (pin-probe.md 
 
 ### 4.0 NAND use
 
+A block is blank to RadioFoundry's storage layer when its first and last page, data and spare (2,112 bytes each), are
+all 0xFF, but for the factory's block-test mark (ten 0x55 bytes at the start). The stock firmware keeps its tables in
+block pairs with a marker in the block's last 4 bytes (`55 55 AA AA` when valid), so a block can be erased but for that
+marker: such a block is the stock firmware's, and the layer refuses it as foreign.
+
 | Range | Use |
 |---|---|
 | 0x02F60000 (block 379) | Factory calibration: read only, past ECC, accepted only with its valid marker |
-| Blocks 680–1367 | Erased on this radio (first and last page of each block, session 19) |
-| Blocks 1024–1279 (0x08000000–0x09FFFFFF) | RadioFoundry's storage (the ID database's 224 blocks, then the sectors' 32): inside the erased run with room either side. Every page checked erased and no block marked bad (session 20) |
-| Blocks 1792–2047 | Each begins with 0x55 bytes (a factory block-test mark, or data: not checked past the first 16 bytes). Not used |
+| Blocks 1731–2047 | The longest blank run (session 25). 1,136 blocks are blank in all, 663 erased but for a stock marker |
+| Blocks 1792–2047 (0x0E000000–0x0FFFFFFF) | RadioFoundry's storage: the ID database's 224 blocks, then the sectors' 32. Each begins with the factory mark only |
+| Blocks 1024–1279 | Not usable: blank in their first 16 bytes per page (session 20), but every other block from 1248 carries a stock marker (session 22). Sessions 19–20 read only 16 bytes per page and missed it |
 
 ### 4.1 Keypad
 
