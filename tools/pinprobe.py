@@ -16,7 +16,8 @@
     pinprobe.py lcd-fill --port P --data PE7 --dc PIN --cs PIN --wr PIN --rd PIN --rst PIN [--light PIN] --color RGB565
                                                                   a display controller on an 8-bit 8080 bus: datasheet
                                                                   init (ST7735S command set), then one color
-    pinprobe.py sct-boot --port P --stock FILE.CDD --deny PIN,...  an SCT3258 on the 868's host port pins: reset, the
+    pinprobe.py sct-boot --port P --stock FILE.CDD --deny PIN,...  an SCT3258 on a host port (defaults: the pins its
+                                                                  hardware page gives): reset, the
                                                                   boot block from the user's own stock file (by its
                                                                   hash, never shown or kept), then the chip's answer
     pinprobe.py i2c-scan --port P --scl PIN --sda PIN --deny PIN,...        which 7-bit addresses ACK (address only)
@@ -482,7 +483,7 @@ class HostPort:
             bt.mode(pn, M_OUT_PP if out else M_PULLUP)
 
     def write(self, buf, chunk=40):
-        """CS low for the whole transfer; per byte WR low, the data, WR high (as boards/d578uv/modem_d578uv.c)"""
+        """CS low for the whole transfer; per byte WR low, the data, WR high (docs/spec/modem-sct.md 8)"""
         bt = Batch()
         self.data_dir(bt, True)
         bt.level(self.cs, 0)
@@ -528,7 +529,8 @@ def runs(b, word=2):
 
 
 def sct_boot(pr, hp, supply, pc6, strap, rstn, low_pins, block, wait_s=5.0, out=print):
-    """The AT-D578UV board's measured power-up (boards/d578uv/modem_d578uv.c hpi_reset), the boot block, then every
+    """The power-up the SCT board glue uses (docs/spec/modem-sct.md 8: supply on, strobes idle, the strap low through
+    RSTN's rise), the boot block, then every
     word the chip offers until it goes quiet. Returns the bytes read"""
     ctl = [supply, pc6, strap, rstn, hp.cs, hp.wr, hp.rd] + list(low_pins)
     pr.allow(ctl + hp.data + [hp.hobib])
