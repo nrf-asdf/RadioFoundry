@@ -10,6 +10,7 @@
     pinprobe.py watch --port P [--pull PIN,...] [--deny PIN,...]  print every input change (keys, PTT, knob)
     pinprobe.py spi-id --port P --cs PIN --clk PIN --mosi PIN --miso PIN --deny PIN,...
     pinprobe.py wire3-read --port P --sel PIN --clk PIN --sdio PIN --reg N --deny PIN,...
+    pinprobe.py matrix --port P --rows PIN,... --sense PIN,... --deny PIN,...   a key matrix: rows pulled low in turn
     pinprobe.py reset --port P                                    restart the probe
     pinprobe.py --self-test
 
@@ -233,6 +234,52 @@ def watch(pr, pull, seconds, out=print):
         pr.allow([])
 
 
+def matrix_scan(pr, rows, sense):
+    """One pass: each row pulled low in turn (open drain: the probe never drives a row high), the sense ports read.
+    Returns the set of (row, sense) pairs that read low"""
+    ports = sorted({p for p, _ in sense})
+    bt = Batch()
+    for r in rows:
+        bt.level(r, 0).mode(r, M_OUT_OD).delay(30)
+        for p in ports:
+            bt.read(p)
+        bt.mode(r, M_FLOAT).delay(30)
+    words = pr.run(bt)
+    hits = set()
+    for i, r in enumerate(rows):
+        got = dict(zip(ports, words[i * len(ports):(i + 1) * len(ports)]))
+        for sp in sense:
+            if not got[sp[0]] >> sp[1] & 1:
+                hits.add((r, sp))
+    return hits
+
+
+def matrix(pr, rows, sense, seconds, out=print):
+    """Report every row and sense pair that closes or opens. A sense line low with no row pulled (a key to ground, or
+    a line held low) shows in every row: those pairs are reported once as 'ground'"""
+    pr.allow(rows + sense)
+    try:
+        bt = Batch()
+        for sp in sense:
+            bt.mode(sp, M_PULLUP)
+        pr.run(bt)
+        last = set()
+        out("scanning %d s: rows %s, sense %s" % (seconds, ",".join(pin_name(*r) for r in rows),
+                                                 ",".join(pin_name(*x) for x in sense)))
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            now = matrix_scan(pr, rows, sense)
+            t = seconds - (end - time.monotonic())
+            for pair in sorted(now - last):
+                out("%8.2f  closed  row %-5s sense %s" % (t, pin_name(*pair[0]), pin_name(*pair[1])))
+            for pair in sorted(last - now):
+                out("%8.2f  opened  row %-5s sense %s" % (t, pin_name(*pair[0]), pin_name(*pair[1])))
+            last = now
+            time.sleep(0.01)
+    finally:
+        pr.allow([])
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # install and restore, through the vendor update mode
 
@@ -321,6 +368,11 @@ def main(argv=None):
     s.add_argument("--pull", default="", help="pins to give pull-ups while watching")
     s.add_argument("--deny", default="")
     s.add_argument("--seconds", type=int, default=60)
+    s = cmd("matrix")
+    s.add_argument("--rows", required=True)
+    s.add_argument("--sense", required=True)
+    s.add_argument("--deny", required=True)
+    s.add_argument("--seconds", type=int, default=600)
     s = cmd("spi-id")
     for k in ("cs", "clk", "mosi", "miso"):
         s.add_argument("--" + k, required=True)
@@ -380,6 +432,8 @@ def main(argv=None):
         pr.deny(pins(a.deny))
         if a.cmd == "watch":
             watch(pr, pins(a.pull), a.seconds)
+        elif a.cmd == "matrix":
+            matrix(pr, pins(a.rows), pins(a.sense), a.seconds)
         elif a.cmd == "spi-id":
             print("9F ->", spi_id(pr, pin(a.cs), pin(a.clk), pin(a.mosi), pin(a.miso)).hex(" "))
         elif a.cmd == "wire3-read":
