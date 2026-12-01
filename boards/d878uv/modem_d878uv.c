@@ -143,8 +143,7 @@ static void port_unlock(void *ctx)
 
 // DMR_CALL_OPTION and REPORT_FIELD as the family's other board: the chip's own squelch off, so the board's carrier
 // reading (d878uv_modem_carrier) starts the sync search; four good CACH, two LC header repeats; every idle frame, CSBK,
-// LC header and terminator reported. CARRIER_READY's value for this RF chip's demodulated polarity (D878UV_CR_READY) is
-// to be found on the air
+// LC header and terminator reported. CARRIER_READY says ready with the phase reversed (D878UV_CR_READY, measured)
 static const sct_dmr_port_t port = {
 	.send = port_send,
 	.call_option = { 0x01, 0x40, 0x42, 0x4F, 0x08 },

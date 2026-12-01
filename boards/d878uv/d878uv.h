@@ -27,12 +27,18 @@ extern const hal_radio_t d878uv_radio;
 
 bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, bool write);	// chip 0: the AT1846S
 bool d878uv_rf_ok(void);	// the AT1846S answered its ID and took its init
+uint16_t d878uv_rf_flags(void);	// its reg 0x1C as the last status read it
+// DMR: the signal level that counts as a carrier for the baseband's sync search. The floor is about -118 dBm into the
+// dummy load (measured); to be set from a measured sweep
+#ifndef D878UV_DMR_CARRIER_DBM
+#define D878UV_DMR_CARRIER_DBM	(-110)
+#endif
 
 // --- DMR baseband (modem_d878uv.c) ---
-// CARRIER_READY's "ready" value: 1, or 2 when the RF chip's demodulated phase is reversed. To be found on the air; a
-// bench build can try the other: make BOARD=d878uv D878UV_DEFS=-DD878UV_CR_READY=2
+// CARRIER_READY's "ready" value: 2, ready with the demodulated phase reversed (measured on the air: with 1 no call
+// decoded at -76 dBm; with 2 the call's header decoded)
 #ifndef D878UV_CR_READY
-#define D878UV_CR_READY		1u
+#define D878UV_CR_READY		2u
 #endif
 #if CONFIG_DMR
 bool d878uv_modem_init(void);

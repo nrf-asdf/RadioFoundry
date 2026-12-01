@@ -58,6 +58,7 @@ static bool rf_ok;
 static radio_mode_t mode;
 static bool uhf;
 static at1846s_tone_t rx_tone_type;
+static uint16_t last_flags;	// reg 0x1C as the last status read it (diag)
 
 // The 26 MHz reference (hardware-anytone.md 1): reg 0x05's special word at its harmonics
 static const at1846s_spur_cfg_t spur = { .step_hz = 6500000u, .step_r05 = AT1846S_R05_26M };
@@ -143,13 +144,18 @@ static void status(radio_status_t *st)
 	}
 	st->rssi_dbm = uhf ? (int16_t)(rssi - 151) : (int16_t)(-164 + rssi * 32 / 27);
 	st->noise = noise;
-	st->carrier = (flags & AT1846S_FLAG_SQ) != 0;
 	st->tone_ok = at1846s_tone_match(flags, rx_tone_type);
-#if CONFIG_DMR
+	last_flags = flags;
 	if (mode == RADIO_MODE_DMR) {
+		// DMR: a signal level over the floor, as the family's other GD32 board decides it (the chip's squelch flag
+		// stayed clear at -42 dBm in DMR, measured)
+		st->carrier = st->rssi_dbm >= D878UV_DMR_CARRIER_DBM;
+#if CONFIG_DMR
 		d878uv_modem_carrier(st->carrier);	// the baseband's sync search follows the receiver
-	}
 #endif
+	} else {
+		st->carrier = (flags & AT1846S_FLAG_SQ) != 0;
+	}
 }
 
 static void audio(bool on)
@@ -178,6 +184,11 @@ bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, boo
 bool d878uv_rf_ok(void)
 {
 	return rf_ok;
+}
+
+uint16_t d878uv_rf_flags(void)
+{
+	return last_flags;
 }
 
 const hal_radio_t d878uv_radio = {
