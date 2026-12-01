@@ -11,6 +11,9 @@
 #if CONFIG_USB
 #include "usb/usb_device.h"
 #endif
+#if CONFIG_DMR
+#include "modem/sct/sct_dmr.h"
+#endif
 
 // Receive only until the transmit path is measured (docs/testing/d878uv-bringup.md 4.2): the core refuses a key-up on a
 // band whose .tx is false
@@ -53,7 +56,14 @@ static const char *const side_key_names[] = { "PF1", "PF2", "PF3" };
 
 const board_t board = {
 	.name = BOARD_T_NAME,
+#if CONFIG_DMR
+	.caps = CAP_ENCODER | CAP_NO_BATTERY | CAP_LED_RGB | CAP_DMR | CAP_MODEM_VOICE,
+	.dmr = &sct_dmr_modem,	// start() fails until the baseband has booted: FM only without the boot block
+	.modem_codec = d878uv_modem_codec,
+	.boot_busy = d878uv_modem_booting,
+#else
 	.caps = CAP_ENCODER | CAP_NO_BATTERY | CAP_LED_RGB,
+#endif
 	.bands = bands,
 	.band_count = sizeof(bands) / sizeof(bands[0]),
 	.power_count = sizeof(power_names) / sizeof(power_names[0]),
@@ -113,5 +123,8 @@ void board_init(void)
 #if CONFIG_NAND_STORAGE
 	// The core's storage: mounted before storage_init reads it. Without it the radio runs on the default settings
 	nand_store_flash.init();
+#endif
+#if CONFIG_DMR
+	d878uv_modem_init();
 #endif
 }

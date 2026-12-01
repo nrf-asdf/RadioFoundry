@@ -5,10 +5,42 @@
 # What the hardware can't do
 BOARD_UNSUPPORTED += FONT_XL	# the 160x128 panel is too small for the large font (it is for 240 px and wider)
 # What the hardware can do but this radio's driver or glue doesn't yet (the bring-up plan's later tasks)
-BOARD_NOT_WRITTEN += DMR	# the SCT3258 glue comes after the display, keys and NAND
+# DMR through the SCT3258 baseband, which carries its own vocoder and plays the voice to the codec itself
+# (CAP_MODEM_VOICE): receive only for now. What needs the voice frames on the MCU is not written; with DMR on, what
+# needs RAM this radio doesn't have is off (as on the family's other GD32 board)
+CONFIG_DMR ?= y
+BOARD_NO_PCM := y
+CONFIG_HOTSPOT ?= n
+CONFIG_SFR ?= n
+CONFIG_DMR_PRIVACY ?= n
+ifeq ($(CONFIG_DMR),y)
+CONFIG_USB_NETWORK ?= n
+CONFIG_ZONE_SHARE ?= n
+CONFIG_DMR_TRUNK ?= n
+endif
+BOARD_NOT_WRITTEN += HOTSPOT	# needs the voice frames on the MCU: the baseband's frame bypass isn't written
+BOARD_NOT_WRITTEN += HOTSPOT_SPLIT	# needs the hotspot (above)
+BOARD_NOT_WRITTEN += SFR	# needs the voice frames on the MCU (above)
+BOARD_NOT_WRITTEN += SFR_DUALPATH_RX	# needs SFR (above)
+BOARD_NOT_WRITTEN += SFR_CWID	# needs SFR (above)
+BOARD_NOT_WRITTEN += DMR_PRIVACY	# scrambles the voice frames on the MCU (above)
+BOARD_NOT_WRITTEN += AUDIO_PROBE	# the probe taps an audio chip's PCM path; the voice stays in the baseband here
+BOARD_NOT_WRITTEN += NET_USRP	# needs an audio tap (PCM both ways)
 BOARD_NOT_WRITTEN += GPS	# the GPS supply and port aren't measured on this radio
 BOARD_NOT_WRITTEN += BCAST_FM	# the RDA5807-family receiver answers on I2C; its driver isn't wired up yet
 # The core's storage in RadioFoundry's own NAND range (nand_store_cfg.h: measured erased on the radio)
 CONFIG_NAND_STORAGE ?= y
 BOARD_NOT_WRITTEN += GPS_SKY	# needs GPS (above)
 BOARD_NOT_WRITTEN += BT_PTT	# the Bluetooth/APRS daughter board's link isn't measured on this radio
+# P25 and NXDN run on the soft modem from the RF chip's demodulator, and APRS on the receive audio: neither tap is
+# measured on this radio yet. Off by name (as their RAM must be, with DMR on)
+BOARD_NOT_WRITTEN += P25	# the demodulator tap the soft modem samples isn't measured on this radio
+BOARD_NOT_WRITTEN += P25_TRUNK	# needs P25 (above)
+BOARD_NOT_WRITTEN += NXDN	# the same tap (above)
+BOARD_NOT_WRITTEN += NXDN_SCRAMBLER	# needs NXDN (above)
+BOARD_NOT_WRITTEN += APRS_RX	# the receive audio tap isn't measured on this radio
+BOARD_NOT_WRITTEN += APRS_IGATE	# needs APRS receive (above)
+BOARD_NOT_WRITTEN += APRS_AFSK	# the AFSK tone path (transmit) isn't measured, and the radio is receive only
+# RAM with DMR on, as on the family's other GD32 board: satellite tracking and signaling tones don't fit
+CONFIG_SATELLITE_TLE ?= n
+CONFIG_SIG_TONES ?= n

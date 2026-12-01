@@ -18,6 +18,20 @@ extern const hal_radio_t d878uv_radio;
 // bits as checked on the radio. A bench build can try others: make BOARD=d878uv D878UV_DEFS=-DD878UV_MADCTL_XOR=0xC8
 #ifndef D878UV_MADCTL_XOR
 #define D878UV_MADCTL_XOR	0x08u
+// --- DMR baseband (modem_d878uv.c) ---
+// CARRIER_READY's "ready" value: 1, or 2 when the RF chip's demodulated phase is reversed. To be found on the air; a
+// bench build can try the other: make BOARD=d878uv D878UV_DEFS=-DD878UV_CR_READY=2
+#ifndef D878UV_CR_READY
+#define D878UV_CR_READY		1u
+#endif
+#if CONFIG_DMR
+bool d878uv_modem_init(void);
+void d878uv_modem_carrier(bool carrier);
+const char *d878uv_modem_codec(void);
+bool d878uv_modem_booting(void);
+uint8_t d878uv_modem_boot_result(void);	// sct_boot_result_t
+#endif
+
 // --- SPI NAND (nand_d878uv.c) ---
 bool d878uv_nand_init(void);
 uint16_t d878uv_nand_id(void);	// manufacturer << 8 | device, 0 before the probe answered
