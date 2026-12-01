@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The RadioFoundry Authors
+// AT-D878UVII Plus factory calibration: the block at NAND 0x02F60000 (docs/spec/hardware-anytone.md 4.4, measured on a
+// radio). Read only, never written. Pure: the board reads the bytes, d878uvCalTest checks the parse. The tables' roles
+// (one per TX power level) are inferred; the parser only places them
+#ifndef D878UV_CAL878_H
+#define D878UV_CAL878_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#define CAL878_ADDR		0x02F60000u	// the block's NAND byte address
+#define CAL878_MARK_OFFSET	0x1FFFCu	// its last word: 55 55 AA AA when valid
+#define CAL878_HEAD_LEN		0x600u		// the bytes read from the block's start (the tables end at 0x5CA)
+#define CAL878_LEVELS		4u
+#define CAL878_UHF_LEN		121u		// one byte per MHz, 400-520 MHz (I)
+#define CAL878_VHF_LEN		39u		// one byte per MHz, 136-174 MHz (I)
+
+typedef struct {
+	bool valid;
+	uint8_t uhf[CAL878_LEVELS][CAL878_UHF_LEN];
+	uint8_t vhf[CAL878_LEVELS][CAL878_VHF_LEN];
+	uint32_t uhf_hz[3], vhf_hz[3];	// the band points at 0x140 and 0x180 (I: edges and mid-band)
+} cal878_t;
+
+// 8 BCD digits, most significant first, in 10 Hz units; 0 if a digit isn't decimal
+static inline uint32_t cal878_bcd_hz(const uint8_t *b)
+{
+	uint32_t v = 0;
+	for (unsigned i = 0; i < 4u; i++) {
+		uint8_t hi = b[i] >> 4, lo = b[i] & 0x0Fu;
+		if (hi > 9u || lo > 9u) {
+			return 0;
+		}
+		v = v * 100u + hi * 10u + lo;
+	}
+	return v * 10u;
+}
+
+// head: the block's first len bytes; mark: its last word. False if len is short. out->valid only with the valid mark
+static inline bool cal878_parse(const uint8_t *head, uint32_t len, const uint8_t mark[4], cal878_t *out)
+{
+	static const uint8_t valid_mark[4] = { 0x55, 0x55, 0xAA, 0xAA };
+	memset(out, 0, sizeof(*out));
+	if (len < CAL878_HEAD_LEN) {
+		return false;
+	}
+	for (unsigned t = 0; t < CAL878_LEVELS; t++) {
+		memcpy(out->uhf[t], &head[0x200u + 0x80u * t], CAL878_UHF_LEN);
+		memcpy(out->vhf[t], &head[0x400u + 0x40u * t], CAL878_VHF_LEN);
+	}
+	for (unsigned i = 0; i < 3u; i++) {
+		out->uhf_hz[i] = cal878_bcd_hz(&head[0x140u + 4u * i]);
+		out->vhf_hz[i] = cal878_bcd_hz(&head[0x180u + 4u * i]);
+	}
+	out->valid = memcmp(mark, valid_mark, sizeof(valid_mark)) == 0;
+	return true;
+}
+
+#endif

@@ -11,3 +11,11 @@ d878uvKeypadTest: $(HERE)d878uvKeypadTest.c $(HERE)../keypad.h
 
 run-boards:: d878uvKeypadTest
 	./d878uvKeypadTest
+
+# The calibration block's parser (cal878.h)
+TESTS   += d878uvCalTest
+d878uvCalTest: $(HERE)d878uvCalTest.c $(HERE)../cal878.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvCalTest
+	./d878uvCalTest

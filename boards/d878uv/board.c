@@ -75,6 +75,9 @@ const board_t board = {
 	.host_port = &usb_cdc_stream,	// the debug link and CPS on the USB serial port
 #endif
 	.system = &mcu_system,
+#if CONFIG_DIAG
+	.diag_line = d878uv_diag_line,
+#endif
 };
 
 // The 12 MHz crystal (measured, docs/testing/d878uv-bringup.md section 1) to 120 MHz
@@ -102,4 +105,5 @@ void board_early_init(void)
 void board_init(void)
 {
 	d878uv_power.init();
+	d878uv_nand_init();	// read only: the calibration and the storage range's survey (diag)
 }
