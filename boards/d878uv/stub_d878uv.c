@@ -8,26 +8,6 @@ static void nothing(void)
 {
 }
 
-static void flush_none(const void *fb, uint16_t y0, uint16_t y1)
-{
-	(void)fb;
-	(void)y0;
-	(void)y1;
-}
-
-static void backlight_none(uint8_t percent)
-{
-	(void)percent;
-}
-
-const hal_display_t d878uv_display = {
-	.width = 160,
-	.height = 128,
-	.init = nothing,
-	.flush = flush_none,
-	.set_backlight = backlight_none,
-};
-
 static uint32_t no_keys(void)
 {
 	return 0;
@@ -49,9 +29,24 @@ static void led_none(uint8_t which, bool on)
 	(void)on;
 }
 
+// The power switch is the volume knob's, a mechanical switch: the MCU loses power with it, so the radio is on while this
+// runs
+static bool switch_on(void)
+{
+	return true;
+}
+
+// The volume knob isn't read yet
+static int8_t no_knob(void)
+{
+	return -1;
+}
+
 const hal_power_t d878uv_power = {
 	.init = nothing,
 	.latch = latch_none,
+	.volume = no_knob,
+	.switch_on = switch_on,	// required: the main loop calls it every pass (core/app/app.c)
 	.led = led_none,
 };
 
