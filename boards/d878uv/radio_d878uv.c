@@ -3,7 +3,7 @@
 // AT-D878UVII Plus radio: the AT1846S on its 3-wire bus (PB5 enable, PB3 clock, PB4 data; measured), through the
 // shared driver (drivers/rf/at1846s) and its rfbus adapter. Receive only: tx() refuses, and every band is receive only
 // (board.c). PA7 high turns the speaker amplifier on (measured). The RSSI scale
-// is the DM-1701's field calibration until this radio's is measured
+// is another AT1846S board's field calibration until this radio's is measured
 #include "d878uv.h"
 #include "config.h"
 #include "pins.h"
@@ -192,14 +192,21 @@ static bool bench_tx_line(uint8_t port, uint8_t pin)
 	return (port == 2u && pin == 4u) || (port == 4u && pin == 6u);
 }
 
+// A bench build with D878UV_BENCH_TXPATH=1 (never a release) may also set PC4/PE6 high and drive PA4's DAC (chip 4),
+// to look for the receive path's switching on the transmit-path lines. The RF chip's tx_on stays clear and tx() refuses,
+// so nothing is modulated; the bench script checks tx_on on every sample
+#ifndef D878UV_BENCH_TXPATH
+#define D878UV_BENCH_TXPATH	0
+#endif
+
 static bool bench_pin(uint8_t port, uint8_t pin, uint32_t *val, bool write)
 {
-	if (bench_tx_line(port, pin) && (!write || *val == 0u || *val == 2u)) {
+	if (bench_tx_line(port, pin) && (!write || *val == 0u || *val == 2u || (D878UV_BENCH_TXPATH && *val == 1u))) {
 		gd32_gpio_t *t = port == 2u ? GPIOC : GPIOE;
 		uint16_t tm = (uint16_t)(1u << pin);
 		if (write) {
-			if (*val == 0u) {
-				mcu_pin_out(t, tm, false, false);
+			if (*val == 0u || *val == 1u) {
+				mcu_pin_out(t, tm, *val == 1u, false);
 			} else {
 				mcu_pin_in(t, tm, MCU_PULL_NONE);
 			}
@@ -283,8 +290,40 @@ static void dac5_set(uint32_t v)
 	dac5_value = v;
 }
 
+#if D878UV_BENCH_TXPATH
+// Chip 4 (bench builds only): PA4 as DAC channel 0, the AT-D868UV's transmit power DAC. A write sets 0..4095; 0xFFFF
+// switches it off and makes PA4 an input
+static uint32_t dac4_value = 0xFFFFu;
+
+static void dac4_set(uint32_t v)
+{
+	if (v > 4095u) {
+		if (mcu_dac_clocked()) {
+			DAC_CTL &= ~DAC_CTL_DEN0;
+		}
+		mcu_pin_in(GPIOA, MCU_PIN(4), MCU_PULL_NONE);
+		dac4_value = 0xFFFFu;
+		return;
+	}
+	if (dac4_value == 0xFFFFu) {
+		mcu_dac_init(0);
+	}
+	mcu_dac_write(0, (uint16_t)v);
+	dac4_value = v;
+}
+#endif
+
 bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, bool write)
 {
+#if D878UV_BENCH_TXPATH
+	if (chip == 4) {
+		if (write) {
+			dac4_set(*val);
+		}
+		*val = dac4_value;
+		return true;
+	}
+#endif
 	if (chip == 3) {
 		if (write) {
 			dac5_set(*val);
