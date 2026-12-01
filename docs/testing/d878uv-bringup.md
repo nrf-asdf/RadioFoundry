@@ -18,6 +18,7 @@ Hardware facts: [hardware-anytone.md](../spec/hardware-anytone.md). The work bui
 | USB | GD32 CDC device, VID:PID 28e9:018a | the host's USB device list |
 | Factory record | model, a 16-character serial, a manufacture date (2025) | PC-mode read of 0x02F80000 (session 2) |
 | Stock firmware version | 4.0 | the radio's menu (owner) |
+| Stock package for the restore | BridgeCom "D878UVII PLUS V4.00 official release 250815": `D878UVII_V4.00_20250725.CDD` (931,392 bytes, SHA-256 `8f840cfc…afeeb`), `.CDI` (`1c365646…79abe`), `.spi` (`0f815683…9aaac`). `.CDI`: load address 0x08004000, length 931,392. `.spi`: model `D878UV2` | the files' own fields; downloaded by the owner |
 | Update mode | PTT + PF3 at power-on, red LED blinks; same USB identity (28e9:018a). Answers `UPDATE` with the ACK, then model `D878UV2`, hardware 0, bootloader `V100` | `pinprobe.py update-id` (session 4) |
 
 ## 2. Inputs
@@ -35,7 +36,7 @@ What this bring-up used, and what it did not.
 
 | Not used | |
 |---|---|
-| The vendor firmware (any `.CDD` image, the bootloader, the baseband image) | Not downloaded or opened in this work. A stock image needed to restore the radio is written by the update tool as an opaque file |
+| The vendor firmware (any `.CDD` image, the bootloader, the baseband image) | Never opened, searched or disassembled. The owner downloaded the stock package for the restore (section 1); the assistant copied it beside the backups at the owner's request, hashed the files, and read only the `.CDI` load fields and the `.spi` model names. The `.CDD` is handed to the update tool as an opaque file |
 | Disassembly or decompilation of anything | None |
 | SWD register snapshots of the vendor firmware running | None (pin-probe.md 1) |
 | Another aftermarket firmware's or GPL code | None |
