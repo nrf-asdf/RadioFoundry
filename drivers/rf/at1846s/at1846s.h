@@ -89,6 +89,16 @@ bool at1846s_tone_match(uint16_t flags, at1846s_tone_t type);
 
 // --- Register access ---
 
+// Register 0x1F, the GPIO pins' modes: two bits per pin, GPIOn at bits 2n+1:2n. Codes 2 and 3 drive the pin (low and
+// high, by the usual reading of this register; the pin levels aren't measured). A board ORs one AT1846S_GPIO() per
+// pin it wires and writes the word after at1846s_init_finish(), since the init sets 0x1F for the common wiring
+#define AT1846S_GPIO_RELEASED	0u
+#define AT1846S_GPIO_FUNC	1u	// the pin's internal function (squelch, tone detect...)
+#define AT1846S_GPIO_OUT_LOW	2u
+#define AT1846S_GPIO_OUT_HIGH	3u
+#define AT1846S_GPIO(n, code)	((uint16_t)((uint16_t)(code) << (2u * (n))))
+#define AT1846S_REG_GPIO	0x1Fu
+
 void at1846s_attach(at1846s_t *dev, const at1846s_bus_t *bus);
 // The board's special frequencies for reg 0x05 (NULL: none): after at1846s_attach, which clears them, and before
 // at1846s_init

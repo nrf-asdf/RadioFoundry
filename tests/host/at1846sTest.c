@@ -82,6 +82,18 @@ static int last_page(void)
 
 // --- Tests ---
 
+// Register 0x1F: two bits per GPIO, GPIOn at bits 2n+1:2n. The shared init's 0x1001 is GPIO0 and GPIO6 on their
+// internal functions; the 878UVII's receive front end needs GPIO0 code 3 and GPIO7 code 2 (measured 2026-12-02)
+static void test_gpio_word(void)
+{
+	CHECK(AT1846S_GPIO(0, AT1846S_GPIO_FUNC) == 0x0001);
+	CHECK(AT1846S_GPIO(7, AT1846S_GPIO_OUT_LOW) == 0x8000);
+	CHECK((AT1846S_GPIO(0, AT1846S_GPIO_FUNC) | AT1846S_GPIO(6, AT1846S_GPIO_FUNC)) == 0x1001);
+	CHECK((AT1846S_GPIO(0, AT1846S_GPIO_OUT_HIGH) | AT1846S_GPIO(6, AT1846S_GPIO_FUNC) |
+	       AT1846S_GPIO(7, AT1846S_GPIO_OUT_LOW)) == 0x9003);
+	CHECK(AT1846S_GPIO(4, AT1846S_GPIO_RELEASED) == 0);
+}
+
 static void test_pure(void)
 {
 	// Datasheet example: 409.75 MHz -> 0x640960
@@ -319,6 +331,7 @@ static void test_spurs(void)
 
 int main(void)
 {
+	test_gpio_word();
 	test_pure();
 	test_cache();
 	test_init();

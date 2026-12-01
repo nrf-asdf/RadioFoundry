@@ -76,6 +76,13 @@ static bool uhf;
 static at1846s_tone_t rx_tone_type;
 static uint16_t last_flags;	// reg 0x1C as the last status read it (diag)
 
+// The AT1846S's GPIO wiring on this radio, for receive: the front end gives about 70 dB more with GPIO0 driven high
+// (about 48 dB alone) and GPIO7 driven low (about 15 dB alone) than with the shared init's word (GPIO0 on its internal
+// function), measured on the hotspot's signal on 432.775 MHz (docs/testing/d878uv-bringup.md session 43). GPIO6 keeps
+// its squelch output; GPIO4, the receive switch, stays released. Their transmit states aren't measured
+#define D878UV_RF_GPIO_RX	(AT1846S_GPIO(0, AT1846S_GPIO_OUT_HIGH) | AT1846S_GPIO(6, AT1846S_GPIO_FUNC) | \
+				 AT1846S_GPIO(7, AT1846S_GPIO_OUT_LOW))
+
 // The 26 MHz reference (hardware-anytone.md 1): reg 0x05's special word at its harmonics
 static const at1846s_spur_cfg_t spur = { .step_hz = 6500000u, .step_r05 = AT1846S_R05_26M };
 
@@ -91,7 +98,7 @@ static void init(void)
 	at1846s_set_spurs(&rf, &spur);
 	uint16_t id = 0;
 	rf_ok = at1846s_read(&rf, 0, 0x00, &id) && id == 0x1846 && at1846s_init(&rf) && at1846s_init_finish(&rf) &&
-		at1846s_set_mode(&rf, AT1846S_MODE_FM);
+		at1846s_write(&rf, 0, AT1846S_REG_GPIO, D878UV_RF_GPIO_RX) && at1846s_set_mode(&rf, AT1846S_MODE_FM);
 }
 
 static void set_mode(radio_mode_t m)
@@ -186,13 +193,27 @@ static void audio(bool on)
 // 4 input pull-down. Refused: the transmit path's pins (board_rf_safe), USB, SWD, the USB pull-up, and the baseband's
 // host port, supply and strap. PC6, PC7, PD1 and PD7 (set in the baseband's power-up on the family's other board, roles
 // unknown) are allowed: the baseband restarts itself if one upsets it
+// A transmit-path bench build (below) also allows PD0 (kept floating by board_rf_safe; the stock firmware's receive
+// may drive it) and PA13 (SWDIO), the last MCU lines not yet tried for the receiver's missing gain
+#ifndef D878UV_BENCH_TXPATH
+#define D878UV_BENCH_TXPATH	0
+#endif
+#if D878UV_BENCH_TXPATH
+#define BENCH_PA_EXTRA		(1u << 13)
+#define BENCH_PD_EXTRA		(1u << 0)
+#else
+#define BENCH_PA_EXTRA		0u
+#define BENCH_PD_EXTRA		0u
+#endif
+
 static bool bench_pin_allowed(uint8_t port, uint8_t pin)
 {
 	static const uint16_t denied[5] = {
-		(1u << 4) | (1u << 5) | (1u << 8) | (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14),	// PA4 PA5 PA8 USB SWD
+		(uint16_t)(((1u << 4) | (1u << 5) | (1u << 8) | (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14)) &
+			~BENCH_PA_EXTRA),							// PA4 PA5 PA8 USB SWD
 		0,
 		(1u << 4) | (1u << 12),								// PC4, the baseband's strap PC12
-		(uint16_t)~((1u << 1) | (1u << 7)),						// PD but PD1, PD7: the host port and PD0
+		(uint16_t)(~((1u << 1) | (1u << 7)) & ~BENCH_PD_EXTRA),			// PD but PD1, PD7: the host port and PD0
 		(1u << 2) | (1u << 6),								// PE2 (USB pull-up), PE6
 	};
 	return port < 5u && pin < 16u && !(denied[port] >> pin & 1u);
@@ -211,9 +232,6 @@ static bool bench_tx_line(uint8_t port, uint8_t pin)
 // A bench build with D878UV_BENCH_TXPATH=1 (never a release) may also set PC4/PE6 high and drive PA4's DAC (chip 4),
 // to look for the receive path's switching on the transmit-path lines. The RF chip's tx_on stays clear and tx() refuses,
 // so nothing is modulated; the bench script checks tx_on on every sample
-#ifndef D878UV_BENCH_TXPATH
-#define D878UV_BENCH_TXPATH	0
-#endif
 
 static bool bench_pin(uint8_t port, uint8_t pin, uint32_t *val, bool write)
 {
