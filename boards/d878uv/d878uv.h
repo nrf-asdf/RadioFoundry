@@ -23,13 +23,6 @@ extern const hal_radio_t d878uv_radio;
 void d878uv_display_lock(void);
 void d878uv_display_unlock(void);
 
-// The keys by their printed names (docs/testing/d878uv-bringup.md 4.1): the keypad, the side keys and PTT
-enum {
-	KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9,
-	KEY_STAR, KEY_HASH, KEY_MENU, KEY_UP, KEY_DOWN, KEY_EXIT, KEY_P1, KEY_P2,
-	KEY_PF1, KEY_PF2, KEY_PF3, KEY_PTT,
-	KEY_COUNT
-};
-_Static_assert(KEY_COUNT <= 32, "the key scan is a 32-bit mask");
+#include "keypad.h"	// the key codes
 
 #endif

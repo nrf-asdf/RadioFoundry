@@ -8,16 +8,6 @@ static void nothing(void)
 {
 }
 
-static uint32_t no_keys(void)
-{
-	return 0;
-}
-
-const hal_input_t d878uv_input = {
-	.init = nothing,
-	.scan = no_keys,
-};
-
 static void latch_none(bool on)
 {
 	(void)on;

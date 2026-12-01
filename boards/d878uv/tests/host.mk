@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The RadioFoundry Authors
+# This board's host tests, included by tests/host/Makefile and run from there. HERE is this directory, read while the
+# file is included; recipes use $< (the test, first) and $^ instead, which keep the paths they were given
+HERE := $(dir $(lastword $(MAKEFILE_LIST)))
+
+# The keypad matrix and PF3's shared sense line (keypad.h)
+TESTS   += d878uvKeypadTest
+d878uvKeypadTest: $(HERE)d878uvKeypadTest.c $(HERE)../keypad.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvKeypadTest
+	./d878uvKeypadTest
