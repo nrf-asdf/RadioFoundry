@@ -17,6 +17,9 @@ ifeq ($(CONFIG_DMR),n)
 # APRS has no way out without DMR here: its FM tone path isn't written (below)
 CONFIG_APRS ?= n
 endif
+ifeq ($(CONFIG_APRS_DMR),n)
+CONFIG_APRS ?= n	# the same, with APRS over DMR off
+endif
 ifeq ($(CONFIG_DMR),y)
 CONFIG_USB_NETWORK ?= n
 CONFIG_ZONE_SHARE ?= n
@@ -48,3 +51,10 @@ BOARD_NOT_WRITTEN += APRS_AFSK	# the AFSK tone path (transmit) isn't measured, a
 # RAM with DMR on, as on the family's other GD32 board: satellite tracking and signaling tones don't fit
 CONFIG_SATELLITE_TLE ?= n
 CONFIG_SIG_TONES ?= n
+# Left out of tools/ci.sh's maximal configuration: what doesn't fit the RAM with DMR on (above), as on the family's
+# other GD32 board. The USB network adapter and everything that runs on it, zone sharing, Tier III trunking, satellite
+# tracking, signaling tones and voice capture (off by default, a bench tool)
+MAXIMAL_SKIP := USB_NETWORK NET_PPP DMR_IP_GATEWAY NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL \
+	NET_APRSIS MDNS TFTP TFTP_IDDB SNMP DMR_CONTROL_STATION ZONE_SHARE DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL \
+	DMR_TRUNK_GW SATELLITE_TLE SIG_TONES VOICE_CAPTURE
+MAXIMAL_VARS := CONFIG_SATELLITE_TLE=n CONFIG_SIG_TONES=n

@@ -17,7 +17,8 @@
 #include "semphr.h"
 #include "task.h"
 
-#define MODEM_TASK_STACK	288
+#define MODEM_TASK_STACK	352	// words: the deepest chain (a scan start's replay down to the host port) is 1056 bytes, with make
+				// stack-check's overhead and margin 1392
 #define MODEM_TASK_PRIORITY	(configMAX_PRIORITIES - 2)
 #define MODEM_POLL_MS		2
 #define BOOT_TIMEOUT_MS		5000	// the chip answered about 5 s after the block on this radio (pin probe, session 11)
