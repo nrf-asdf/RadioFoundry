@@ -11,6 +11,10 @@
     pinprobe.py spi-id --port P --cs PIN --clk PIN --mosi PIN --miso PIN --deny PIN,...
     pinprobe.py wire3-read --port P --sel PIN --clk PIN --sdio PIN --reg N --deny PIN,...
     pinprobe.py matrix --port P --rows PIN,... --sense PIN,... --deny PIN,...   a key matrix: rows pulled low in turn
+    pinprobe.py drive --port P --pin PIN --level 0|1 --seconds N --deny PIN,...   hold one output (a light, an LED)
+    pinprobe.py lcd-fill --port P --data PE7 --dc PIN --cs PIN --wr PIN --rd PIN --rst PIN [--light PIN] --color RGB565
+                                                                  a display controller on an 8-bit 8080 bus: datasheet
+                                                                  init (ST7735S command set), then one color
     pinprobe.py reset --port P                                    restart the probe
     pinprobe.py --self-test
 
@@ -280,6 +284,92 @@ def matrix(pr, rows, sense, seconds, out=print):
         pr.allow([])
 
 
+def drive(pr, pn, level, seconds, out=print):
+    pr.allow([pn])
+    try:
+        pr.run(Batch().level(pn, level).mode(pn, M_OUT_PP))
+        out("%s held %s for %d s" % (pin_name(*pn), "high" if level else "low", seconds))
+        time.sleep(seconds)
+    finally:
+        pr.allow([])
+
+
+class Bus8080:
+    """An 8-bit 8080 write-only bus on the probe: 8 data pins in a row on one port from `data` (bit 0 there), a
+    data/command select (low = command), chip select and write strobe (active low), read strobe held high"""
+
+    def __init__(self, pr, data, dc, cs, wr, rd):
+        self.pr, self.data, self.dc, self.cs, self.wr, self.rd = pr, data, dc, cs, wr, rd
+        self.port, self.shift = data
+        if self.shift > 8:
+            raise ProbeError("the data bus needs 8 pins in a row from %s" % pin_name(*data))
+        self.pins = [(self.port, self.shift + i) for i in range(8)] + [dc, cs, wr, rd]
+
+    def start(self):
+        bt = Batch()
+        for pn in (self.cs, self.wr, self.rd):
+            bt.level(pn, 1)
+        for pn in self.pins:
+            bt.mode(pn, M_OUT_PP)
+        self.pr.run(bt)
+
+    def _byte(self, bt, v):
+        hi, lo = (v & 0xFF) << self.shift, (~v & 0xFF) << self.shift
+        bt.b += bytes([ord("H"), self.port]) + struct.pack("<H", hi) if hi else b""
+        bt.b += bytes([ord("L"), self.port]) + struct.pack("<H", lo) if lo else b""
+        bt.level(self.wr, 0).level(self.wr, 1)
+
+    def write(self, cmd, params=b""):
+        bt = Batch().level(self.cs, 0).level(self.dc, 0)
+        self._byte(bt, cmd)
+        bt.level(self.dc, 1)
+        for v in params:
+            self._byte(bt, v)
+        bt.level(self.cs, 1)
+        self.pr.run(bt)
+
+    def data_repeat(self, pattern, count, chunk=60):
+        """`pattern` bytes written `count` times as data, in batches that fit the probe's request"""
+        per = max(1, chunk // len(pattern))
+        left = count
+        while left > 0:
+            n = min(per, left)
+            bt = Batch().level(self.cs, 0).level(self.dc, 1)
+            for _ in range(n):
+                for v in pattern:
+                    self._byte(bt, v)
+            bt.level(self.cs, 1)
+            self.pr.run(bt)
+            left -= n
+
+
+def lcd_fill(pr, bus, rst, light, color, width, height, hold, out=print):
+    """ST7735S datasheet sequence: hardware reset, SWRESET, SLPOUT, COLMOD 16 bit, DISPON, then the whole window in
+    one RGB565 color. Holds the result (and the light) for `hold` seconds"""
+    pr.allow(bus.pins + [rst] + ([light] if light else []))
+    try:
+        bus.start()
+        pr.run(Batch().level(rst, 1).mode(rst, M_OUT_PP).delay(1000).level(rst, 0).delay(20000).level(rst, 1))
+        time.sleep(0.15)
+        if light:
+            pr.run(Batch().level(light, 1).mode(light, M_OUT_PP))
+        bus.write(0x01)				# SWRESET
+        time.sleep(0.15)
+        bus.write(0x11)				# SLPOUT
+        time.sleep(0.15)
+        bus.write(0x3A, b"\x05")			# COLMOD: 16 bits per pixel
+        bus.write(0x29)				# DISPON
+        bus.write(0x2A, struct.pack(">HH", 0, width - 1))	# CASET
+        bus.write(0x2B, struct.pack(">HH", 0, height - 1))	# RASET
+        bus.write(0x2C)				# RAMWR
+        t0 = time.monotonic()
+        bus.data_repeat(struct.pack(">H", color), width * height)
+        out("filled %dx%d with 0x%04X in %.1f s; holding %d s" % (width, height, color, time.monotonic() - t0, hold))
+        time.sleep(hold)
+    finally:
+        pr.allow([])
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # install and restore, through the vendor update mode
 
@@ -331,6 +421,19 @@ def self_test():
     bt = Batch().mode((1, 8), M_OUT_PP).level((1, 8), 0).read(2).delay(5)
     assert bytes(bt.b) == b"M\x01\x08\x03L\x01\x00\x01R\x02D\x05\x00" and bt.reads == 1
     assert bits_from([0x0100, 0, 0x0100, 0x0100], (0, 8), 4) == 0b1011
+    class Rec:
+        def __init__(self):
+            self.sent = []
+
+        def run(self, b):
+            self.sent.append(bytes(b.b))
+            return []
+    rec = Rec()
+    bus = Bus8080(rec, (4, 7), (1, 10), (1, 12), (1, 13), (4, 15))
+    bus.write(0x2C)
+    assert rec.sent[0] == (b"L\x01\x00\x10" + b"L\x01\x00\x04" + b"H\x04" + struct.pack("<H", 0x2C << 7) +
+                           b"L\x04" + struct.pack("<H", (~0x2C & 0xFF) << 7) + b"L\x01\x00\x20" +
+                           b"H\x01\x00\x20" + b"H\x01\x00\x04" + b"H\x01\x00\x10"), rec.sent[0]
     img = struct.pack("<II", 0x20008000, 0x080041B1) + b"\0" * 0x400
     check_image(img, 0x08004000)
     try:
@@ -373,6 +476,20 @@ def main(argv=None):
     s.add_argument("--sense", required=True)
     s.add_argument("--deny", required=True)
     s.add_argument("--seconds", type=int, default=600)
+    s = cmd("drive")
+    s.add_argument("--pin", required=True)
+    s.add_argument("--level", type=int, choices=(0, 1), required=True)
+    s.add_argument("--seconds", type=int, default=10)
+    s.add_argument("--deny", required=True)
+    s = cmd("lcd-fill")
+    for k in ("data", "dc", "cs", "wr", "rd", "rst"):
+        s.add_argument("--" + k, required=True)
+    s.add_argument("--light")
+    s.add_argument("--color", type=lambda v: int(v, 0), default=0xF800)
+    s.add_argument("--width", type=int, default=128)
+    s.add_argument("--height", type=int, default=160)
+    s.add_argument("--hold", type=int, default=20)
+    s.add_argument("--deny", required=True)
     s = cmd("spi-id")
     for k in ("cs", "clk", "mosi", "miso"):
         s.add_argument("--" + k, required=True)
@@ -434,6 +551,11 @@ def main(argv=None):
             watch(pr, pins(a.pull), a.seconds)
         elif a.cmd == "matrix":
             matrix(pr, pins(a.rows), pins(a.sense), a.seconds)
+        elif a.cmd == "drive":
+            drive(pr, pin(a.pin), a.level, a.seconds)
+        elif a.cmd == "lcd-fill":
+            bus = Bus8080(pr, pin(a.data), pin(a.dc), pin(a.cs), pin(a.wr), pin(a.rd))
+            lcd_fill(pr, bus, pin(a.rst), pin(a.light) if a.light else None, a.color, a.width, a.height, a.hold)
         elif a.cmd == "spi-id":
             print("9F ->", spi_id(pr, pin(a.cs), pin(a.clk), pin(a.mosi), pin(a.miso)).hex(" "))
         elif a.cmd == "wire3-read":
