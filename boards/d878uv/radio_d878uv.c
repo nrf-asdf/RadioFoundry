@@ -261,8 +261,37 @@ static void tune_set(uint32_t duty)
 	tune_duty = duty;
 }
 
+// Chip 3, a bring-up aid: PA5 as DAC channel 1 (12 bits; the AT-D868UV's "DAC channel 2, configured, use not seen",
+// hardware-anytone.md 4.3). A write sets 0..4095; 0xFFFF switches the channel off and makes PA5 an input again. A read
+// gives the value, or 0xFFFF when off. Nothing keys the transmitter: tx() refuses and the PA lines stay off
+static uint32_t dac5_value = 0xFFFFu;
+
+static void dac5_set(uint32_t v)
+{
+	if (v > 4095u) {
+		if (mcu_dac_clocked()) {
+			DAC_CTL &= ~DAC_CTL_DEN1;
+		}
+		mcu_pin_in(GPIOA, MCU_PIN(5), MCU_PULL_NONE);
+		dac5_value = 0xFFFFu;
+		return;
+	}
+	if (dac5_value == 0xFFFFu) {
+		mcu_dac_init(1);
+	}
+	mcu_dac_write(1, (uint16_t)v);
+	dac5_value = v;
+}
+
 bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, bool write)
 {
+	if (chip == 3) {
+		if (write) {
+			dac5_set(*val);
+		}
+		*val = dac5_value;
+		return true;
+	}
 	if (chip == 2) {
 		if (write) {
 			tune_set(*val);

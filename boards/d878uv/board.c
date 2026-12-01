@@ -99,9 +99,14 @@ const board_t board = {
 #define CRYSTAL_HZ	12000000u
 #define CORE_HZ		120000000u
 
-// Transmitter off: the transmit path's pins as inputs, their reset state (pins.h). Plain register writes only
+// Transmitter off: both DAC channels off and the transmit path's pins as inputs, their reset state (pins.h). Plain
+// register writes only
 void board_rf_safe(void)
 {
+	// The DAC drives its pins whatever their GPIO mode: both channels off first (PA4, PA5)
+	if (mcu_dac_clocked()) {
+		DAC_CTL &= ~(DAC_CTL_DEN0 | DAC_CTL_DEN1);
+	}
 	mcu_pin_in(PIN_RF_SAFE_PA4, MCU_PULL_NONE);
 	mcu_pin_in(PIN_RF_SAFE_PA5, MCU_PULL_NONE);
 	mcu_pin_in(PIN_RF_SAFE_PC4, MCU_PULL_NONE);
