@@ -12,7 +12,7 @@
 #include "gd32f30x.h"
 #include "gd32stub_usb.h"
 
-#define PP_VERSION	1u
+#define PP_VERSION	2u
 #define PORTS		5u		// PA..PE: the GD32F303Vx (100 pins) has no more
 #define REQ_MAX		1024u
 #define IDLE_MS		200u		// a request that stops arriving for this long is dropped
@@ -31,7 +31,7 @@
 #endif
 
 // Requests: 'P', length (u16 LE, op and payload), op, payload. Replies: 'p', length, status, payload
-enum { OP_INFO = 1, OP_SNAP = 2, OP_DENY = 3, OP_ALLOW = 4, OP_BATCH = 5, OP_RESET = 6 };
+enum { OP_INFO = 1, OP_SNAP = 2, OP_DENY = 3, OP_ALLOW = 4, OP_BATCH = 5, OP_RESET = 6, OP_HXTAL = 7 };
 enum { ST_OK = 0, ST_BAD = 1, ST_REFUSED = 2, ST_UNKNOWN = 3, ST_FULL = 4 };
 // Batch operations
 enum { B_MODE = 'M', B_HIGH = 'H', B_LOW = 'L', B_READ = 'R', B_DELAY = 'D' };
@@ -227,6 +227,46 @@ static bool set_mode(unsigned p, unsigned pin, unsigned mode)
 	return true;
 }
 
+// ---- the crystal: started, then measured against the host's USB frames (1 ms each, counted by the USB core, which
+// runs from IRC48M whatever the system clock is). The core runs from the crystal only while it is measured
+
+#define USBD_FNUM	(*(volatile uint32_t *)(USBD_BASE + 0x48u))
+#define FRAMES		100u
+
+static uint16_t frame(void)
+{
+	return (uint16_t)(USBD_FNUM & 0x7FFu);
+}
+
+// 0: the crystal didn't start; else its frequency in Hz (to about 1 cycle in FRAMES ms)
+static uint32_t hxtal_measure(void)
+{
+	RCU_CTL |= RCU_CTL_HXTALEN;
+	if (!wait_set(&RCU_CTL, RCU_CTL_HXTALSTB)) {
+		RCU_CTL &= ~RCU_CTL_HXTALEN;
+		return 0;
+	}
+	uint16_t f = frame();
+	while (frame() == f) {
+	}
+	f = frame();
+	RCU_CFG0 = (RCU_CFG0 & ~RCU_CFG0_SCS_MASK) | RCU_CFG0_SCS_HXTAL;
+	for (uint32_t i = 0; (RCU_CFG0 & RCU_CFG0_SCSS_MASK) != (1u << 2); i++) {
+		if (i == SPINS) {	// the switch never happened: back to the PLL, report no crystal
+			RCU_CFG0 = (RCU_CFG0 & ~RCU_CFG0_SCS_MASK) | RCU_CFG0_SCS_PLL;
+			return 0;
+		}
+	}
+	uint32_t c0 = DWT->CYCCNT;
+	while ((uint16_t)((frame() - f) & 0x7FFu) < FRAMES) {
+		stub_feed();
+	}
+	uint32_t cycles = DWT->CYCCNT - c0;
+	RCU_CFG0 = (RCU_CFG0 & ~RCU_CFG0_SCS_MASK) | RCU_CFG0_SCS_PLL;
+	(void)wait_set(&RCU_CFG0, RCU_CFG0_SCSS_PLL);
+	return cycles * (1000u / FRAMES);
+}
+
 // ---- the protocol
 
 static uint8_t req[REQ_MAX + 3u], rep[REQ_MAX + 4u];
@@ -350,6 +390,9 @@ static void handle(uint8_t op, const uint8_t *b, uint32_t n)
 		break;
 	case OP_BATCH:
 		st = batch(b, n);
+		break;
+	case OP_HXTAL:
+		put32(hxtal_measure());
 		break;
 	case OP_RESET:
 		if (n == 4u && (uint32_t)(get16(b) | get16(b + 2) << 16) == RESET_MAGIC) {

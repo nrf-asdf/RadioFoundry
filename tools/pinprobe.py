@@ -22,6 +22,7 @@
                                                                   hash, never shown or kept), then the chip's answer
     pinprobe.py i2c-scan --port P --scl PIN --sda PIN --deny PIN,...        which 7-bit addresses ACK (address only)
     pinprobe.py i2c-read --port P --scl PIN --sda PIN --addr A --reg R [--count N] --deny PIN,...
+    pinprobe.py hxtal --port P                                    the MCU crystal's frequency, measured (probe v2)
     pinprobe.py reset --port P                                    restart the probe
     pinprobe.py --self-test
 
@@ -42,7 +43,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "rfoundry"))
 
 PORTS = "ABCDE"
-OP_INFO, OP_SNAP, OP_DENY, OP_ALLOW, OP_BATCH, OP_RESET = 1, 2, 3, 4, 5, 6
+OP_INFO, OP_SNAP, OP_DENY, OP_ALLOW, OP_BATCH, OP_RESET, OP_HXTAL = 1, 2, 3, 4, 5, 6, 7
 STATUS = {0: "ok", 1: "malformed", 2: "refused (pin not allowed, or denied)", 3: "unknown op", 4: "reply full"}
 M_FLOAT, M_PULLDOWN, M_PULLUP, M_OUT_PP, M_OUT_OD = 0, 1, 2, 3, 4
 RESET_MAGIC = 0x52534554
@@ -159,6 +160,10 @@ class Probe:
     def run(self, batch):
         r = self.call(OP_BATCH, bytes(batch.b))
         return list(struct.unpack("<%dH" % (len(r) // 2), r))
+
+    def hxtal_hz(self):
+        """The crystal's frequency against the host's USB frames (probe v2); 0 if it didn't start"""
+        return struct.unpack("<I", self.call(OP_HXTAL))[0]
 
     def reset(self):
         self.call(OP_RESET, struct.pack("<I", RESET_MAGIC))
@@ -673,6 +678,7 @@ def main(argv=None):
     s.add_argument("--yes", action="store_true")
     cmd("info")
     cmd("reset")
+    cmd("hxtal")
     s = cmd("watch")
     s.add_argument("--pull", default="", help="pins to give pull-ups while watching")
     s.add_argument("--deny", default="")
@@ -774,6 +780,10 @@ def main(argv=None):
             for what in ("deny", "allow"):
                 print("%-6s %s" % (what, " ".join(pin_name(p, b) for p in range(len(PORTS)) for b in range(16)
                                                if i[what][p] >> b & 1) or "-"))
+            return 0
+        if a.cmd == "hxtal":
+            hz = pr.hxtal_hz()
+            print("crystal: %s" % ("didn't start" if not hz else "%d Hz (%.3f MHz)" % (hz, hz / 1e6)))
             return 0
         if a.cmd == "reset":
             pr.reset()
