@@ -73,3 +73,21 @@ Each step is accepted only on the evidence in the last column. A step without it
 The bring-up page of the radio keeps, for each pin: its role, the step, the date, and the evidence (the bytes read,
 or the key and the level change). It also keeps the session log: which inputs were used, and the statement that no
 vendor firmware was opened.
+
+## 6. Lines found by their effect, under the port's own firmware
+
+Some lines can't be found by the probe's steps: they only matter once the radio runs (a receiver's front end, an
+audio switch). They are found from RadioFoundry's own bench builds and the debug link, by the same rule as section 3:
+a line is accepted only on an effect measured or heard, one change at a time, and every change put back after. As with
+the probe, nothing here reads, runs or takes apart the vendor firmware; the stock firmware is only run as a radio, to
+compare its behavior.
+
+| Method | How | Evidence accepted |
+|---|---|---|
+| Stock comparison | Put the stock firmware back and use the radio as a user would, in the same place and on the same signal | A difference in what the radio does (a signal shown at full strength under stock, at the noise floor under the port) puts the fault in the port's setup rather than the board |
+| Register or pin search against a live signal | A host script flips one bit of a chip register (or one line's state) and alternates it with the old value several times (A B A B), scoring the difference of the received level; a flip is kept only if it wins twice. A steady signal on the channel (a busy hotspot) is the yardstick. A chip that stops answering, or whose level falls, is restarted and the bit put on a list not to try again | The level rises on the signal's own frequency and not on an empty channel nearby (an empty channel shows that a rise isn't noise or a spur) |
+| Ear tests | One setting changed through the debug link, then the person listens | What the person hears changes with that setting and only with it (a whistle stops when a microphone is covered: acoustic feedback) |
+| Self-stepping hunt | When the USB plug cuts the speaker, nothing can be changed while someone listens. A bench build steps through the candidate settings by itself, one at a time, and draws the step's number large on the screen; each step holds until a call has played for a set time. The person notes the numbers where something is heard | Heard at that step and not at the steps around it; then the setting confirmed alone |
+
+The transmit path's lines and the chip's transmit bit stay out of every search, which checks the transmit bit on every
+sample and stops if it is ever set.
