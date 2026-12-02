@@ -51,7 +51,7 @@ backup = { stock = "none", rfoundry = "none", spi_size = 0 }
 
 [flash.stub]
 id = 8
-tested = false
+tested = true	# 2026-12-02: entered from RadioFoundry, program flash read, an update written and verified (bring-up session 49)
 spi_nand = { mb = 256, dual = true }
 
 [[flash.protect]]
