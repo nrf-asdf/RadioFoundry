@@ -17,8 +17,8 @@ int main(void)
 	CHECK(dmr_carrier(true, -42));
 	// VHF: the floor measured -100 median, -96 at the 95th percentile, -89 at worst
 	CHECK(!dmr_carrier(false, -96));
-	CHECK(!dmr_carrier(false, -91));
-	CHECK(dmr_carrier(false, -90));
+	CHECK(!dmr_carrier(false, -89));	// the worst floor seen
+	CHECK(dmr_carrier(false, -88));
 	CHECK(dmr_carrier(false, -60));
 	if (failures) {
 		printf("d878uvCarrierTest: %d failures\n", failures);

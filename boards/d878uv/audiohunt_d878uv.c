@@ -103,7 +103,7 @@ static void reg_write(uint8_t reg, uint16_t v)
 }
 
 // The FM hunt: the AT1846S's voice path select (0x3A bits 14:12) through its eight values with the direct path open
-// (GPIO3 released; build with D878UV_FM_VIA_CODEC=0). Each step holds until the squelch has kept the amplifier on for
+// (GPIO3 released, the AT1846S's own audio path; it gave only the GPIO3 tone, session 47). Each step holds until the squelch has kept the amplifier on for
 // FM_HEARD_MS: the listener keys the other radio a few seconds at a time
 #define FM_HEARD_MS	3000u
 static void fm_hunt(void)

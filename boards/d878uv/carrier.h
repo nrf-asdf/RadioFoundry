@@ -12,7 +12,7 @@
 #include <stdint.h>
 
 #define DMR_CARRIER_UHF_DBM	(-100)
-#define DMR_CARRIER_VHF_DBM	(-90)
+#define DMR_CARRIER_VHF_DBM	(-88)	// over the worst VHF floor seen, -89
 
 static inline bool dmr_carrier(bool uhf, int16_t rssi_dbm)
 {

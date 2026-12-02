@@ -15,10 +15,10 @@ int main(void)
 	CHECK(vol_hpl_code(1) == 0x3A);		// -6 dB, six bits two's complement
 	CHECK(vol_hpl_code(100) == 0x14);	// +20 dB: the factory's level
 	CHECK(vol_hpl_code(50) == 7);		// +7 dB
-	// FM: the AT1846S's voice volume (0x44 bits 3:0)
-	CHECK(vol_fm_nibble(0) == 0);
-	CHECK(vol_fm_nibble(100) == 15);
-	CHECK(vol_fm_nibble(50) == 7 || vol_fm_nibble(50) == 8);
+	// The AT1846S's output into the codec (0x44 bits 3:0), whatever the knob: full in DMR (the baseband decodes it;
+	// lower starved the decoder), half in FM (full overloaded the baseband's analog path)
+	CHECK(vol_rf_level(true) == 15);
+	CHECK(vol_rf_level(false) == 8);
 	if (failures) {
 		printf("d878uvVolumeTest: %d failures\n", failures);
 		return 1;

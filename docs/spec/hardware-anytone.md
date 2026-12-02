@@ -268,7 +268,8 @@ the 868's map (4.1–4.3) holds; the last column says where it doesn't.
 | Receive front-end tuning voltage (PWM, TIMER2 channel 0) | PA6 | The 868's "12-bit PWM … a tuning voltage (unverified)". At 432.775 MHz the band noise peaks from about 0.9 to 1.25 V |
 | Antenna path toward the transmitter (inferred) | PC4 high | High costs the receiver about 9 dB; low is the transmitter's off state |
 | Held low by the board | PA0 | The 868's power key or wake input (unverified) |
-| Decoded voice (the codec) to the speaker, high = on | PE0 | The 868's unidentified output PE0 |
+| The codec's audio (all received audio) to the speaker, high = on | PE0 | The 868's unidentified output PE0 |
+| Volume knob, a pot: 0-2 over the first quarter turn, 2657 at mid-rotation, 4095 at the top (12-bit ADC) | PC2 (ADC channel 12) | — |
 
 The AT1846S's GPIO pins (register 0x1F, two bits each) are wired on this radio:
 
@@ -283,10 +284,12 @@ The codec (TLV320AIC3204): the AT1846S's audio comes in on IN2R; the internal mi
 channel by the baseband's own codec set-up (positive and negative inputs), so with the speaker on the radio feeds back
 unless only IN2R and the common mode are routed. All received audio goes through the baseband: DMR voice from its
 vocoder, FM through its analog mode (the CT3258 Packet Interface document, analog voice call), out on the codec's HPL
-and through PE0 to the speaker. The receive tuning voltage on PA6 rises with frequency on both bands
+and through PE0 to the speaker. The AT1846S's own audio path carries no voice to the speaker (silent with GPIO3 high;
+with GPIO3 on its function, only that pin's tone). So without the baseband (an image without its boot block, a failed
+boot, the seconds before it has booted) the radio receives but plays nothing. The receive tuning voltage on PA6 rises with frequency on both bands
 (measured points in the board's `rxtune.h`).
 
-Still open on this radio: the battery, volume knob and GPS inputs, the Bluetooth/APRS board's link and the transmit
+Still open on this radio: the battery and GPS inputs, the Bluetooth/APRS board's link and the transmit
 path (PA4, PA5, PE6, PC4, PD0) are not measured.
 
 ## 5. What a port needs
@@ -312,7 +315,7 @@ of this table is what the handhelds still need.
 1. **Board version**: the 868UV's version and MCU (VET6 with 64 KB RAM, or VGT6). Read the MCU marking, or read the
    ID code over SWD. The 868 images of both lines fit 64 KB RAM.
 2. **The unidentified 868 outputs** (4.3) and the DAC and PWM roles. Next step: confirm on the radio with a meter.
-3. **878 pin map**: measured on an AT-D878UVII Plus (4.6). Still open there: the battery and knob inputs, the
+3. **878 pin map**: measured on an AT-D878UVII Plus (4.6). Still open there: the battery input, the
    transmit path.
 4. **The .CDD format**: plain, a Cortex-M image linked at 0x08004000 (868/878) or 0x08006000 (578). Still open:
    the 878 trailer after the stated length, how the identity check works, and whether the vendor update mode loads

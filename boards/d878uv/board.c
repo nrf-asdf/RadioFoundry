@@ -58,7 +58,7 @@ const board_t board = {
 	.name = BOARD_T_NAME,
 #if CONFIG_DMR
 	.caps = CAP_ENCODER | CAP_NO_BATTERY | CAP_LED_RGB | CAP_DMR | CAP_MODEM_VOICE,
-	.dmr = &sct_dmr_modem,	// start() fails until the baseband has booted: FM only without the boot block
+	.dmr = &sct_dmr_modem,	// start() fails until the baseband has booted. Without the boot block no audio at all: all of it goes through the baseband (radio_d878uv.c)
 	.modem_codec = d878uv_modem_codec,
 	.boot_busy = d878uv_modem_booting,
 #else

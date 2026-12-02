@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
 // AT-D878UVII Plus volume: the knob is a pot on PC2 (ADC channel 12, the pin in analog mode), turned into a position
-// by the core's curve (measured, docs/testing/d878uv-bringup.md session 46). In DMR the voice comes from the codec's
-// HPL output (muting it silenced a played call), in FM from the AT1846S. Pure: power_d878uv.c and radio_d878uv.c
+// by the core's curve (measured, docs/testing/d878uv-bringup.md session 46). In both modes the voice comes from the
+// codec's HPL output (muting it silenced a played call). Pure: power_d878uv.c and radio_d878uv.c
 // apply it, d878uvVolumeTest checks it
 #ifndef D878UV_VOLUME_H
 #define D878UV_VOLUME_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define VOL_ADC_CH		12u	// PC2
@@ -25,10 +26,12 @@ static inline uint8_t vol_hpl_code(uint8_t percent)
 	return (uint8_t)(db & 0x3F);
 }
 
-// The AT1846S's voice volume (register 0x44 bits 3:0), 0..15
-static inline uint8_t vol_fm_nibble(uint8_t percent)
+// The AT1846S's output into the codec (register 0x44 bits 3:0, 0..15), which the knob doesn't set: all received audio
+// goes through the baseband and out of the codec's HPL, where the knob is. Full in DMR (the baseband decodes it; turned
+// down it starved the decoder), half in FM (full overloaded the baseband's analog path), measured in sessions 46-47
+static inline uint8_t vol_rf_level(bool dmr)
 {
-	return (uint8_t)((percent * 15u + 50u) / 100u);
+	return dmr ? 15u : 8u;
 }
 
 #endif

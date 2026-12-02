@@ -3,7 +3,7 @@
 // AT-D878UVII Plus DMR baseband: the SCT3258 on the family's host port (boards/anytone_family/hpi_gpio.c), the shared
 // driver (drivers/modem/sct, docs/spec/modem-sct.md). Receive only: no transmit fields, and the board refuses to
 // transmit. The chip's boot block comes from the modem boot slot (memory.ld __codec_slot), merged from the user's own
-// stock file at install; without it the radio runs FM only. The boot takes seconds and runs in modem_task, so the
+// stock file at install; without it the radio receives but plays nothing, as all its audio goes through the baseband. The boot takes seconds and runs in modem_task, so the
 // screen comes up first
 #include <string.h>
 #include "d878uv.h"
@@ -338,7 +338,7 @@ bool d878uv_modem_init(void)
 	if (!block_present()) {
 		boot_result = SCT_BOOT_NO_BLOCK;
 		boot_done = true;
-		return false;	// FM only: no boot block in the slot
+		return false;	// no boot block in the slot: no baseband, so no audio (radio_d878uv.c)
 	}
 	lock = xSemaphoreCreateRecursiveMutex();
 	field_lock = xSemaphoreCreateMutex();

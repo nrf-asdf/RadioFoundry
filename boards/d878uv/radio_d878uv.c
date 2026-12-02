@@ -79,33 +79,21 @@ static bool uhf;
 static at1846s_tone_t rx_tone_type;
 static uint16_t last_flags;	// reg 0x1C as the last status read it (diag)
 
-// The AT1846S's GPIO wiring on this radio, for receive: the front end gives about 70 dB more with GPIO0 driven high
-// (about 48 dB alone) and GPIO7 driven low (about 15 dB alone) than with the shared init's word (GPIO0 on its internal
-// function), measured on the hotspot's signal on 432.775 MHz (docs/testing/d878uv-bringup.md session 43). GPIO6 keeps
+// The AT1846S's GPIO wiring on this radio, the same in both modes: the receive front end needs GPIO0 driven high (about
+// 48 dB) and GPIO7 driven low (about 15 dB), against the shared init's word (GPIO0 on its internal function), measured on
+// the hotspot's signal on 432.775 MHz (docs/testing/d878uv-bringup.md session 43). GPIO3 driven high: on its own
+// function the pin's signal reached the speaker as a steady tone, in DMR and FM alike (sessions 45, 47). GPIO6 keeps
 // its squelch output; GPIO4, the receive switch, stays released. Their transmit states aren't measured
-#define D878UV_RF_GPIO_RX	(AT1846S_GPIO(0, AT1846S_GPIO_OUT_HIGH) | AT1846S_GPIO(6, AT1846S_GPIO_FUNC) | \
-				 AT1846S_GPIO(7, AT1846S_GPIO_OUT_LOW))
-// In DMR GPIO3 is driven high too: it keeps the AT1846S's own audio, the demodulated 4FSK, off the speaker (a steady
-// tone otherwise), and the baseband's voice reaches it through PE0 instead (audio()). In FM GPIO3 stays released: the
-// FM voice is the AT1846S's audio (session 45)
-#define D878UV_RF_GPIO_DMR	(D878UV_RF_GPIO_RX | AT1846S_GPIO(3, AT1846S_GPIO_OUT_HIGH))
+#define D878UV_RF_GPIO	(AT1846S_GPIO(0, AT1846S_GPIO_OUT_HIGH) | AT1846S_GPIO(3, AT1846S_GPIO_OUT_HIGH) | \
+			 AT1846S_GPIO(6, AT1846S_GPIO_FUNC) | AT1846S_GPIO(7, AT1846S_GPIO_OUT_LOW))
 
-// FM through the codec too (D878UV_FM_VIA_CODEC): on the direct path FM gave the same steady tone as DMR (owner,
-// 2026-12-02); the AT1846S's audio reaches the speaker through the codec (IN2R, the baseband, HPL, PE0) in both modes
-#ifndef D878UV_FM_VIA_CODEC
-#define D878UV_FM_VIA_CODEC	1
-#endif
-#define VIA_CODEC(m)	((m) == RADIO_MODE_DMR || D878UV_FM_VIA_CODEC)
-
-// GPIO3 high in both modes: on its own function the pin's clock reached the speaker as a steady tone in DMR and in FM
-// alike (D878UV_GPIO3_FN=1 for the bench)
-#ifndef D878UV_GPIO3_FN
-#define D878UV_GPIO3_FN		0
-#endif
-static bool rf_gpio_for(radio_mode_t m)
+// All received audio goes through the baseband (the AT1846S's audio into the codec's IN2R; the baseband's vocoder for
+// DMR, its analog mode for FM; out on the codec's HPL and through PE0 to the speaker): the AT1846S's own audio path
+// carries no voice to the speaker (silent with GPIO3 high, session 47). So without the baseband (an image without its
+// boot block, a build without DMR, a failed boot, the first seconds after power-on) the radio receives but plays nothing
+static bool rf_gpio_apply(void)
 {
-	(void)m;
-	return at1846s_write(&rf, 0, AT1846S_REG_GPIO, D878UV_GPIO3_FN ? D878UV_RF_GPIO_RX : D878UV_RF_GPIO_DMR);
+	return at1846s_write(&rf, 0, AT1846S_REG_GPIO, D878UV_RF_GPIO);
 }
 
 // The 26 MHz reference (hardware-anytone.md 1): reg 0x05's special word at its harmonics
@@ -124,7 +112,7 @@ static void init(void)
 	at1846s_set_spurs(&rf, &spur);
 	uint16_t id = 0;
 	rf_ok = at1846s_read(&rf, 0, 0x00, &id) && id == 0x1846 && at1846s_init(&rf) && at1846s_init_finish(&rf) &&
-		at1846s_write(&rf, 0, AT1846S_REG_GPIO, D878UV_RF_GPIO_RX) && at1846s_set_mode(&rf, AT1846S_MODE_FM);
+		rf_gpio_apply() && at1846s_set_mode(&rf, AT1846S_MODE_FM);
 }
 
 static void vol_apply(void);
@@ -134,7 +122,7 @@ static void set_mode(radio_mode_t m)
 	mode = m;
 	if (rf_ok) {
 		(void)at1846s_set_mode(&rf, m == RADIO_MODE_DMR ? AT1846S_MODE_DMR : AT1846S_MODE_FM);
-		(void)rf_gpio_for(m);
+		(void)rf_gpio_apply();
 	}
 	vol_apply();	// the AT1846S's level differs by mode
 }
@@ -166,7 +154,7 @@ static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 	uhf = hz >= 300000000u;
 	bool ok = at1846s_set_bandwidth(&rf, bw == RADIO_BW_25K ? AT1846S_BW_25K : AT1846S_BW_12K5) &&
 		  at1846s_set_mode(&rf, mode == RADIO_MODE_DMR ? AT1846S_MODE_DMR : AT1846S_MODE_FM) &&
-		  rf_gpio_for(mode) &&
+		  rf_gpio_apply() &&
 		  at1846s_set_freq(&rf, hz, hz) && at1846s_set_rx_tone(&rf, rx_tone_type, value) &&
 		  at1846s_set_state(&rf, AT1846S_STATE_RX);
 	tune_set(rxtune_duty(hz));	// the front end's tuning voltage (rxtune.h)
@@ -188,6 +176,9 @@ static void tx_off(void)
 {
 	board_rf_safe();
 }
+
+static uint8_t vol_pct = 100;	// the volume (vol_apply, below)
+static int16_t hpl_sent = -1;
 
 static void status(radio_status_t *st)
 {
@@ -215,14 +206,15 @@ static void status(radio_status_t *st)
 	}
 #if CONFIG_DMR
 	d878uv_modem_analog(mode != RADIO_MODE_DMR);	// the baseband's analog mode follows the radio's (modem_d878uv.c)
+	if (hpl_sent < 0) {
+		vol_apply();	// after a baseband boot (d878uv_volume_resend)
+	}
 #endif
 }
 
-// The volume (volume.h): the codec's HPL gain for DMR's voice, sent when its step changes and again after the
-// baseband's boot (its codec set-up writes the factory level); the AT1846S's voice volume for FM, applied after each
-// retune too
-static uint8_t vol_pct = 100;
-static int16_t hpl_sent = -1;
+// The volume (volume.h): the codec's HPL gain, sent when its step changes and again after each baseband boot (its codec
+// set-up writes the factory level); the AT1846S's output into the codec by mode, after each retune too. Only the radio
+// task sends: a boot marks HPL unsent (d878uv_volume_resend) and the next status poll sends it
 
 static void vol_apply(void)
 {
@@ -235,7 +227,7 @@ static void vol_apply(void)
 	// In DMR the AT1846S's output is the 4FSK the baseband decodes (on the codec's IN2R): kept at full, or the knob
 	// turned down starves the decoder (calls broke up, measured). FM: the knob's level
 	if (rf_ok) {
-		(void)at1846s_modify(&rf, 0, 0x44, 0xFFF0u, mode == RADIO_MODE_DMR ? 15u : VIA_CODEC(mode) ? 8u : vol_fm_nibble(vol_pct));
+		(void)at1846s_modify(&rf, 0, 0x44, 0xFFF0u, vol_rf_level(mode == RADIO_MODE_DMR));
 	}
 }
 
@@ -248,22 +240,15 @@ static void volume(uint8_t percent)
 // The baseband booted again: its codec set-up put HPL back to the factory level (modem_d878uv.c)
 void d878uv_volume_resend(void)
 {
-	hpl_sent = -1;
-#if CONFIG_DMR
-	uint8_t code = vol_hpl_code(vol_pct);
-	if (d878uv_modem_codec_write(1, 0x10, code)) {
-		hpl_sent = code;
-	}
-#endif
+	hpl_sent = -1;	// the radio task's next status poll sends it (status)
 }
 
-// The speaker: the amplifier (PA7) and, in DMR, the baseband's voice through PE0 (the AT1846S's audio is kept off it by
-// GPIO3, rf_gpio_for); in FM the voice is the AT1846S's audio. The voice switch goes on before the amplifier and off
-// after it
+// The speaker: the amplifier (PA7) and the baseband's audio through PE0 (rf_gpio_apply). The voice switch goes on before
+// the amplifier and off after it
 static void audio(bool on)
 {
 	if (on) {
-		mcu_pin_write(PIN_VOICE_SPK, VIA_CODEC(mode));
+		mcu_pin_write(PIN_VOICE_SPK, true);
 		mcu_pin_write(PIN_SPK_MUTE, D878UV_SPK_ON_LEVEL);
 	} else {
 		mcu_pin_write(PIN_SPK_MUTE, !D878UV_SPK_ON_LEVEL);
@@ -452,14 +437,6 @@ bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, boo
 		return true;
 	}
 #endif
-#if CONFIG_DMR
-#if D878UV_AUDIO_HUNT
-	if (chip == 7) {
-		d878uv_hunt_start(write ? (uint8_t)*val : 1u);	// the audio hunt's start: 1 DMR, 2 FM (audiohunt_d878uv.c)
-		*val = 1;
-		return true;
-	}
-#endif
 	// Chip 8, a bring-up aid: an ADC channel's reading (reg = channel 0..17, 12 bits), read only: finding the volume
 	// knob's and the battery's inputs
 	if (chip == 8) {
@@ -469,11 +446,19 @@ bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, boo
 		*val = mcu_adc_read(reg);
 		return true;
 	}
-	// Chip 6, a bring-up aid: a TLV320AIC3204 register written through the modem (page, register, value); write only
+#if CONFIG_DMR
+#if D878UV_AUDIO_HUNT
+	if (chip == 7) {
+		d878uv_hunt_start(write ? (uint8_t)*val : 1u);	// the audio hunt's start: 1 DMR, 2 FM (audiohunt_d878uv.c)
+		*val = 1;
+		return true;
+	}
+#endif
 	// Chip 5: the baseband's fields of up to 4 bytes (page = the packet TYPE), the longer ones through chip_reg_bytes
 	if (chip == 5) {
 		return d878uv_modem_field(page, reg, val, write);
 	}
+	// Chip 6, a bring-up aid: a TLV320AIC3204 register written through the modem (page, register, value); write only
 	if (chip == 6) {
 		return write && *val <= 0xFFu && d878uv_modem_codec_write(page, reg, (uint8_t)*val);
 	}
