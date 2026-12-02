@@ -51,3 +51,11 @@ d878uvCarrierTest: $(HERE)d878uvCarrierTest.c $(HERE)../carrier.h
 
 run-boards:: d878uvCarrierTest
 	./d878uvCarrierTest
+
+# The transmit guard (txguard.h)
+TESTS   += d878uvTxGuardTest
+d878uvTxGuardTest: $(HERE)d878uvTxGuardTest.c $(HERE)../txguard.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvTxGuardTest
+	./d878uvTxGuardTest

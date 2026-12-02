@@ -4,6 +4,7 @@
 #include "board.h"
 #include "config.h"
 #include "d878uv.h"
+#include "txguard.h"
 #include "../anytone_family/nand_store.h"
 #include "pins.h"
 #include "mcu_io.h"
@@ -15,11 +16,11 @@
 #include "modem/sct/sct_dmr.h"
 #endif
 
-// Receive only until the transmit path is measured (docs/testing/d878uv-bringup.md 4.2): the core refuses a key-up on a
-// band whose .tx is false
+// Receive only until the transmit path is proven (docs/testing/d878uv-bringup.md 4.2): the core refuses a key-up on a
+// band whose .tx is false. A bench build (D878UV_TX_BENCH=1, txguard.h) marks them for the transmit bring-up
 static const band_t bands[] = {
-	{ 136000000, 174000000, false },
-	{ 400000000, 480000000, false },
+	{ 136000000, 174000000, D878UV_TX_BENCH },
+	{ 400000000, 480000000, D878UV_TX_BENCH },
 };
 
 static const char *const power_names[] = { "Low", "Mid", "High", "Turbo" };

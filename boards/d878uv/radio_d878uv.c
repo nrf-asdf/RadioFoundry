@@ -15,6 +15,7 @@
 #include "rxtune.h"
 #include "volume.h"
 #include "carrier.h"
+#include "txguard.h"
 
 // ---- the 3-wire bus
 
@@ -162,18 +163,28 @@ static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 	return ok;
 }
 
-// Transmit isn't written: the transmit path isn't measured (docs/testing/d878uv-bringup.md 4.2)
+// Transmit, during the bring-up (the transmit plan): only in a bench build, in a band marked for transmit, and for at
+// most the bench limit (txguard.h): the status poll ends a key-up at the limit. The RF path itself comes in the plan's
+// later tasks; until then a permitted key-up still refuses
+static bool keyed;
+static uint32_t keyed_ms;
+
 static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_tone)
 {
-	(void)hz;
 	(void)bw;
 	(void)power;
 	(void)tx_tone;
+	if (!txg_may_key(D878UV_TX_BENCH, board_in_band(hz, true), board_in_band(hz, false))) {
+		return false;
+	}
+	keyed_ms = hal_millis();
+	keyed = false;		// no RF path yet (the plan's Task 3)
 	return false;
 }
 
 static void tx_off(void)
 {
+	keyed = false;
 	board_rf_safe();
 }
 
@@ -184,6 +195,9 @@ static void status(radio_status_t *st)
 {
 	uint8_t rssi, noise;
 	uint16_t flags;
+	if (keyed && txg_expired(keyed_ms, hal_millis(), TXG_BENCH_LIMIT_MS)) {
+		tx_off();	// the bench limit, whatever the core asks (txguard.h)
+	}
 	if (!rf_ok || !at1846s_read_signal(&rf, &rssi, &noise) || !at1846s_read_flags(&rf, &flags)) {
 		st->rssi_dbm = -140;
 		st->noise = 255;
