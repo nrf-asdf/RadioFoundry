@@ -3,6 +3,8 @@
 # AT-D878UVII Plus feature defaults (config/features.mk lists them all). Bring-up state: docs/testing/d878uv-bringup.md.
 # Receive only; RAM is the limit (96 KB, no CCM)
 # What the hardware can't do
+CONFIG_AM_RX ?= n
+BOARD_UNSUPPORTED += AM_RX	# no air band receiver: the AT1846S is FM only (docs/spec/airband-and-broadcast.md)
 BOARD_UNSUPPORTED += FONT_XL	# the 160x128 panel is too small for the large font (it is for 240 px and wider)
 # What the hardware can do but this radio's driver or glue doesn't yet (the bring-up plan's later tasks)
 # DMR through the SCT3258 baseband, which carries its own vocoder and plays the voice to the codec itself
