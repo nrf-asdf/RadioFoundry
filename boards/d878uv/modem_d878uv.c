@@ -97,7 +97,14 @@ static const sct_host_t host = {
 	.voice = &voice,
 };
 
-static volatile bool analog_lost = true;	// set at each boot: the analog set-up must go again
+// The baseband's analog mode (FM through the baseband: the Packet Interface document's analog voice call, its 2.5.3):
+// the radio asks for it (d878uv_modem_analog), the modem task sets it one field at a time without waiting (analog_step),
+// so the radio task never waits on the chip. The field slot is shared with the debug link's field access (field_lock)
+#define FIELD_WAIT_MS	200	// the manual's 40 ms for most fields, with room for a busy modem task
+#define FIELD_TAKE_MS	4000	// the debug link's wait for the field slot: longer than the analog set-up's longest step
+static volatile int8_t analog_want = -1;	// -1 nothing asked yet; 0 DMR; 1 FM
+static int8_t analog_have = -1;			// -1 unknown (each boot)
+static SemaphoreHandle_t field_lock;
 static volatile bool boot_done;		// the boot has ended, either way (modem_task)
 static volatile bool booted;		// false again while a restart boots the chip (modem_task)
 static sct_boot_result_t boot_result = SCT_BOOT_SILENT;
@@ -178,13 +185,110 @@ static void on_packet(const uint8_t *pkt, uint16_t len, void *ctx)
 	sct_dmr_packet(pkt, len, hal_millis());
 }
 
+// The set-up's fields: FM the analog vocoder (16), analog process mode (128), work mode receive, carrier ready 1 (its
+// "reversed phase" value doesn't apply in analog); DMR AMBE+2 (4) and layer 2 (2), the DMR engine's start sets the rest.
+// The AnyTone's FM audio goes this way: the AT1846S's audio into the codec's IN2R, the baseband's analog processing
+// (de-emphasis, its filters), the codec's HPL, PE0 (owner, 2026-12-02: voice; with the baseband idle, nothing)
+typedef struct {
+	uint8_t id, n;
+	uint8_t d[3];
+	uint16_t wait_ms;
+} analog_field_t;
+
+static const analog_field_t analog_fm[] = {
+	{ 0x10, 1, { 16 }, 3500 },		// VOCODER_SEL: up to 3 s to answer (modem-sct.md 2)
+	{ 0x1A, 1, { 128 }, FIELD_WAIT_MS },	// PROCESS_MODE
+	{ 0x18, 3, { 0x01, 0x00, 0x00 }, FIELD_WAIT_MS },	// WORK_MODE receive
+	{ 0x19, 1, { 1 }, FIELD_WAIT_MS },	// CARRIER_READY
+};
+static const analog_field_t analog_dmr[] = {
+	{ 0x10, 1, { 4 }, 3500 },
+	{ 0x1A, 1, { 2 }, FIELD_WAIT_MS },
+};
+
+#define ANALOG_RETRY_MS	500u
+static struct {
+	const analog_field_t *list;
+	uint8_t count, i;
+	int8_t target;
+	bool busy;		// a field is out and field_lock held
+	uint32_t at, next_ms;
+} as;
+
+static bool analog_begin(uint32_t now)
+{
+	const analog_field_t *f = &as.list[as.i];
+	if (!sct_dmr_field_begin(0, f->id, f->d, f->n, false)) {
+		return false;	// the engine has a packet of its own out: next pass
+	}
+	as.at = now;
+	as.busy = true;
+	return true;
+}
+
+static void analog_release(uint32_t now, bool done)
+{
+	as.busy = false;
+	xSemaphoreGive(field_lock);
+	if (done) {
+		analog_have = as.target;
+	} else {
+		as.next_ms = now + ANALOG_RETRY_MS;
+	}
+}
+
+static void analog_step(uint32_t now)
+{
+	if (!as.busy) {
+		int8_t want = analog_want;
+		if (want < 0 || want == analog_have || (int32_t)(now - as.next_ms) < 0 ||
+		    xSemaphoreTake(field_lock, 0) != pdTRUE) {
+			return;
+		}
+		as.target = want;
+		as.list = want ? analog_fm : analog_dmr;
+		as.count = want ? (uint8_t)(sizeof(analog_fm) / sizeof(analog_fm[0]))
+				: (uint8_t)(sizeof(analog_dmr) / sizeof(analog_dmr[0]));
+		as.i = 0;
+		if (!analog_begin(now)) {
+			analog_release(now, false);
+		}
+		return;
+	}
+	uint8_t got;
+	int r = sct_dmr_field_poll(NULL, 0, &got);
+	if (r == 0) {
+		if (now - as.at >= as.list[as.i].wait_ms) {
+			sct_dmr_field_cancel();
+			analog_release(now, false);
+		}
+		return;
+	}
+	if (r < 0) {
+		analog_release(now, false);
+		return;
+	}
+	if (++as.i >= as.count) {
+		analog_release(now, true);
+	} else if (!analog_begin(now)) {
+		sct_dmr_field_cancel();
+		analog_release(now, false);
+	}
+}
+
+// The radio's mode: FM (on) puts the baseband in analog receive, DMR takes it back out. Doesn't wait
+void d878uv_modem_analog(bool on)
+{
+	analog_want = on ? 1 : 0;
+}
+
 static void modem_task(void *arg)
 {
 	(void)arg;
 	boot_result = sct_host_boot(&host, &rx, BOOT_TIMEOUT_MS);
 	booted = boot_result == SCT_BOOT_OK;
 	boot_done = true;
-	analog_lost = true;
+	analog_have = -1;
 	// After boot_done: the engine can hold the port's lock while it waits for the boot (port_ready), and the re-send
 	// takes that lock (a deadlock at start-up, measured: the radio stopped on its start screen)
 	d878uv_volume_resend();
@@ -203,7 +307,10 @@ static void modem_task(void *arg)
 			boot_result = sct_host_boot(&host, &rx, BOOT_TIMEOUT_MS);
 			vTaskPrioritySet(NULL, MODEM_TASK_PRIORITY);
 			booted = boot_result == SCT_BOOT_OK;
-			analog_lost = true;
+			if (as.busy) {
+				analog_release(hal_millis(), false);
+			}
+			analog_have = -1;
 			d878uv_volume_resend();
 			sct_dmr_restarted(booted, hal_millis());
 		}
@@ -212,6 +319,7 @@ static void modem_task(void *arg)
 			sct_host_poll(&host, &rx, on_packet, NULL);
 			port_unlock(NULL);
 			sct_dmr_poll(hal_millis());
+			analog_step(hal_millis());
 		}
 		vTaskDelay(pdMS_TO_TICKS(MODEM_POLL_MS));
 	}
@@ -233,6 +341,7 @@ bool d878uv_modem_init(void)
 		return false;	// FM only: no boot block in the slot
 	}
 	lock = xSemaphoreCreateRecursiveMutex();
+	field_lock = xSemaphoreCreateMutex();
 	xTaskCreate(modem_task, "modem", MODEM_TASK_STACK, NULL, MODEM_TASK_PRIORITY, NULL);
 	return true;
 }
@@ -261,7 +370,6 @@ bool d878uv_modem_codec_write(uint8_t page, uint8_t reg, uint8_t value)
 	return ok;
 }
 
-#define FIELD_WAIT_MS	200	// the manual's 40 ms for most fields, with room for a busy modem task
 
 // A baseband field for the debug link (chip 5, as on the family's other board): a write sends n bytes as the field, a
 // query (n == 0) its ID alone. Returns the answer's bytes copied to out (at most cap), 0 for a plain ACK, -1: not
@@ -273,7 +381,8 @@ int d878uv_modem_field_bytes(uint8_t type, uint8_t id, const uint8_t *data, uint
 	bool query = n == 0;
 	int flen = sct_field_len(id);
 
-	if (!booted || (!query && flen >= 0 && flen != n)) {
+	if (!booted || (!query && flen >= 0 && flen != n) || field_lock == NULL ||
+	    xSemaphoreTake(field_lock, pdMS_TO_TICKS(FIELD_TAKE_MS)) != pdTRUE) {
 		return -1;
 	}
 	// VOCODER_SEL takes up to 3 s to answer (modem-sct.md 2)
@@ -292,42 +401,8 @@ int d878uv_modem_field_bytes(uint8_t type, uint8_t id, const uint8_t *data, uint
 			sct_dmr_field_cancel();
 		}
 	}
+	xSemaphoreGive(field_lock);
 	return res;
-}
-
-// FM through the baseband (the Packet Interface document's analog receive, its 2.5.3): the analog vocoder (16), analog
-// process mode (128), work mode receive, carrier ready 1 (its "reversed phase" value doesn't apply in analog). Back to
-// DMR: AMBE+2 (4) and layer 2 (2); the DMR engine's start sets the rest. The AnyTone's FM audio goes this way: the
-// AT1846S's audio into the codec's IN2R, the baseband's analog processing (de-emphasis, its filters), the codec's HPL,
-// PE0 (owner, 2026-12-02: voice; with the baseband idle, nothing). False: not booted or a field not answered
-#define SCT_F_VOCODER_SEL	0x10u
-#define SCT_F_PROCESS_MODE_ID	0x1Au
-#define SCT_F_WORK_MODE_ID	0x18u
-#define SCT_F_CARRIER_READY_ID	0x19u
-bool d878uv_modem_analog(bool on)
-{
-	static const uint8_t voc_fm[1] = { 16 }, voc_dmr[1] = { 4 };
-	static const uint8_t proc_fm[1] = { 128 }, proc_dmr[1] = { 2 };
-	static const uint8_t work_rx[3] = { 0x01, 0x00, 0x00 }, cr_on[1] = { 1 };
-
-	if (!booted) {
-		return false;
-	}
-	if (!on) {
-		return d878uv_modem_field_bytes(0, SCT_F_VOCODER_SEL, voc_dmr, 1, NULL, 0) == 0 &&
-		       d878uv_modem_field_bytes(0, SCT_F_PROCESS_MODE_ID, proc_dmr, 1, NULL, 0) == 0;
-	}
-	return d878uv_modem_field_bytes(0, SCT_F_VOCODER_SEL, voc_fm, 1, NULL, 0) == 0 &&
-	       d878uv_modem_field_bytes(0, SCT_F_PROCESS_MODE_ID, proc_fm, 1, NULL, 0) == 0 &&
-	       d878uv_modem_field_bytes(0, SCT_F_WORK_MODE_ID, work_rx, 3, NULL, 0) == 0 &&
-	       d878uv_modem_field_bytes(0, SCT_F_CARRIER_READY_ID, cr_on, 1, NULL, 0) == 0;
-}
-
-bool d878uv_modem_analog_lost(void)
-{
-	bool lost = analog_lost;
-	analog_lost = false;
-	return lost;
 }
 
 // board.chip_reg's baseband fields: a field of up to 4 bytes, MSB first (as the family's other board)

@@ -28,11 +28,6 @@ extern const hal_radio_t d878uv_radio;
 bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, bool write);	// chip 0: the AT1846S
 bool d878uv_rf_ok(void);	// the AT1846S answered its ID and took its init
 uint16_t d878uv_rf_flags(void);	// its reg 0x1C as the last status read it
-// DMR: the signal level that counts as a carrier for the baseband's sync search. The floor is about -118 dBm into the
-// dummy load (measured); to be set from a measured sweep
-#ifndef D878UV_DMR_CARRIER_DBM
-#define D878UV_DMR_CARRIER_DBM	(-110)
-#endif
 
 // --- DMR baseband (modem_d878uv.c) ---
 // CARRIER_READY's "ready" value: 2, ready with the demodulated phase reversed (measured on the air: with 1 no call
@@ -52,8 +47,7 @@ void d878uv_hunt_init(void);		// audiohunt_d878uv.c, bench builds only
 void d878uv_hunt_start(uint8_t which);	// 1 the DMR voice hunt, 2 the FM hunt
 int d878uv_modem_field_bytes(uint8_t type, uint8_t id, const uint8_t *data, uint8_t n, uint8_t *out, uint8_t cap);
 bool d878uv_modem_field(uint8_t type, uint8_t id, uint32_t *val, bool write);
-bool d878uv_modem_analog(bool on);	// FM through the baseband
-bool d878uv_modem_analog_lost(void);
+void d878uv_modem_analog(bool on);	// FM through the baseband: asked, set by the modem task
 #endif
 #ifndef D878UV_AUDIO_HUNT
 #define D878UV_AUDIO_HUNT	0

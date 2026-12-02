@@ -43,3 +43,11 @@ d878uvVolumeTest: $(HERE)d878uvVolumeTest.c $(HERE)../volume.h
 
 run-boards:: d878uvVolumeTest
 	./d878uvVolumeTest
+
+# DMR's carrier threshold per band (carrier.h)
+TESTS   += d878uvCarrierTest
+d878uvCarrierTest: $(HERE)d878uvCarrierTest.c $(HERE)../carrier.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvCarrierTest
+	./d878uvCarrierTest

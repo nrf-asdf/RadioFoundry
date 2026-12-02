@@ -14,6 +14,7 @@
 #include "rf/at1846s/at1846s_rfbus.h"
 #include "rxtune.h"
 #include "volume.h"
+#include "carrier.h"
 
 // ---- the 3-wire bus
 
@@ -188,22 +189,6 @@ static void tx_off(void)
 	board_rf_safe();
 }
 
-#if CONFIG_DMR
-// The baseband's analog mode follows the radio's (d878uv_modem_analog): set on entering FM and after each baseband
-// boot, undone on going back to DMR. From the status poll, so a field the chip didn't answer is tried again
-static bool analog_on;
-static void analog_service(void)
-{
-	if (d878uv_modem_analog_lost()) {
-		analog_on = false;
-	}
-	bool want = mode != RADIO_MODE_DMR;
-	if (want != analog_on && d878uv_modem_analog(want)) {
-		analog_on = want;
-	}
-}
-#endif
-
 static void status(radio_status_t *st)
 {
 	uint8_t rssi, noise;
@@ -220,9 +205,8 @@ static void status(radio_status_t *st)
 	st->tone_ok = at1846s_tone_match(flags, rx_tone_type);
 	last_flags = flags;
 	if (mode == RADIO_MODE_DMR) {
-		// DMR: a signal level over the floor, as the family's other GD32 board decides it (the chip's squelch flag
-		// stayed clear at -42 dBm in DMR, measured)
-		st->carrier = st->rssi_dbm >= D878UV_DMR_CARRIER_DBM;
+		// DMR: a signal level over the band's floor (carrier.h)
+		st->carrier = dmr_carrier(uhf, st->rssi_dbm);
 #if CONFIG_DMR
 		d878uv_modem_carrier(st->carrier);	// the baseband's sync search follows the receiver
 #endif
@@ -230,7 +214,7 @@ static void status(radio_status_t *st)
 		st->carrier = (flags & AT1846S_FLAG_SQ) != 0;
 	}
 #if CONFIG_DMR
-	analog_service();
+	d878uv_modem_analog(mode != RADIO_MODE_DMR);	// the baseband's analog mode follows the radio's (modem_d878uv.c)
 #endif
 }
 
