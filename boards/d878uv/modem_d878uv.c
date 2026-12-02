@@ -49,6 +49,10 @@ static const sct_codec_write_t codec_writes[] = {
 	{ 1, 0x34, 0x80 },
 	{ 0, 0x56, 0x80 | MIC_GAIN },
 	{ 0, 0x58, MIC_GAIN },
+	// The right channel's input: IN2R alone, the AT1846S's audio (the received 4FSK). The baseband's own set-up mixes
+	// the internal microphone in too, and the speaker fed back into it (session 45). Transmit will need the
+	// microphone routed back in: not written yet
+	{ 1, 0x37, 0x10 },
 };
 // The digital mode speaker and microphone gains (Q16.11, 2048 = 0 dB): factory defaults
 static const uint8_t spk_gain[2] = { 0x05, 0x46 };

@@ -83,6 +83,15 @@ static uint16_t last_flags;	// reg 0x1C as the last status read it (diag)
 // its squelch output; GPIO4, the receive switch, stays released. Their transmit states aren't measured
 #define D878UV_RF_GPIO_RX	(AT1846S_GPIO(0, AT1846S_GPIO_OUT_HIGH) | AT1846S_GPIO(6, AT1846S_GPIO_FUNC) | \
 				 AT1846S_GPIO(7, AT1846S_GPIO_OUT_LOW))
+// In DMR GPIO3 is driven high too: it keeps the AT1846S's own audio, the demodulated 4FSK, off the speaker (a steady
+// tone otherwise), and the baseband's voice reaches it through PE0 instead (audio()). In FM GPIO3 stays released: the
+// FM voice is the AT1846S's audio (session 45)
+#define D878UV_RF_GPIO_DMR	(D878UV_RF_GPIO_RX | AT1846S_GPIO(3, AT1846S_GPIO_OUT_HIGH))
+
+static bool rf_gpio_for(radio_mode_t m)
+{
+	return at1846s_write(&rf, 0, AT1846S_REG_GPIO, m == RADIO_MODE_DMR ? D878UV_RF_GPIO_DMR : D878UV_RF_GPIO_RX);
+}
 
 // The 26 MHz reference (hardware-anytone.md 1): reg 0x05's special word at its harmonics
 static const at1846s_spur_cfg_t spur = { .step_hz = 6500000u, .step_r05 = AT1846S_R05_26M };
@@ -93,6 +102,7 @@ static void init(void)
 	mcu_pin_out(PIN_RF_SCLK, false, false);
 	mcu_pin_in(PIN_RF_SDIO, MCU_PULL_NONE);
 	mcu_pin_out(PIN_SPK_MUTE, !D878UV_SPK_ON_LEVEL, false);	// speaker off until audio(true)
+	mcu_pin_out(PIN_VOICE_SPK, false, false);			// the baseband's voice off until a DMR call plays
 	rfbus_3w_attach(&bus3w, &pins);
 	at1846s_bus_from_rfbus(&chip_bus, &bus3w.bus);
 	at1846s_attach(&rf, &chip_bus);
@@ -107,6 +117,7 @@ static void set_mode(radio_mode_t m)
 	mode = m;
 	if (rf_ok) {
 		(void)at1846s_set_mode(&rf, m == RADIO_MODE_DMR ? AT1846S_MODE_DMR : AT1846S_MODE_FM);
+		(void)rf_gpio_for(m);
 	}
 }
 
@@ -137,6 +148,7 @@ static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 	uhf = hz >= 300000000u;
 	bool ok = at1846s_set_bandwidth(&rf, bw == RADIO_BW_25K ? AT1846S_BW_25K : AT1846S_BW_12K5) &&
 		  at1846s_set_mode(&rf, mode == RADIO_MODE_DMR ? AT1846S_MODE_DMR : AT1846S_MODE_FM) &&
+		  rf_gpio_for(mode) &&
 		  at1846s_set_freq(&rf, hz, hz) && at1846s_set_rx_tone(&rf, rx_tone_type, value) &&
 		  at1846s_set_state(&rf, AT1846S_STATE_RX);
 	tune_set(rxtune_duty(hz));	// the front end's tuning voltage (rxtune.h)
@@ -185,9 +197,18 @@ static void status(radio_status_t *st)
 	}
 }
 
+// The speaker: the amplifier (PA7) and, in DMR, the baseband's voice through PE0 (the AT1846S's audio is kept off it by
+// GPIO3, rf_gpio_for); in FM the voice is the AT1846S's audio. The voice switch goes on before the amplifier and off
+// after it
 static void audio(bool on)
 {
-	mcu_pin_write(PIN_SPK_MUTE, on ? D878UV_SPK_ON_LEVEL : !D878UV_SPK_ON_LEVEL);
+	if (on) {
+		mcu_pin_write(PIN_VOICE_SPK, mode == RADIO_MODE_DMR);
+		mcu_pin_write(PIN_SPK_MUTE, D878UV_SPK_ON_LEVEL);
+	} else {
+		mcu_pin_write(PIN_SPK_MUTE, !D878UV_SPK_ON_LEVEL);
+		mcu_pin_write(PIN_VOICE_SPK, false);
+	}
 }
 
 // board.chip_reg: chip 0 is the AT1846S (page 0 or 1), for the debug link's register access. Writes go through the

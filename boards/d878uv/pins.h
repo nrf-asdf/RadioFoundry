@@ -74,6 +74,7 @@
 
 // The speaker amplifier: high = on (measured: low at idle is quiet). The family's other GD32 board mutes with it instead
 #define PIN_SPK_MUTE		GPIOA, MCU_PIN(7)
+#define PIN_VOICE_SPK		GPIOE, MCU_PIN(0)	// the codec's (baseband's) voice to the speaker, high = on (measured)
 
 // The LED, high = lit
 #define PIN_LED_GREEN		GPIOE, MCU_PIN(3)
