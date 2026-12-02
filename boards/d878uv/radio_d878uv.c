@@ -12,6 +12,7 @@
 #include "rf/rfbus/rfbus.h"
 #include "rf/at1846s/at1846s.h"
 #include "rf/at1846s/at1846s_rfbus.h"
+#include "rxtune.h"
 
 // ---- the 3-wire bus
 
@@ -124,6 +125,8 @@ static at1846s_tone_t tone_of(const subtone_t *t, uint16_t *value)
 	}
 }
 
+static void tune_set(uint32_t duty);
+
 static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 {
 	if (!rf_ok) {
@@ -136,6 +139,7 @@ static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 		  at1846s_set_mode(&rf, mode == RADIO_MODE_DMR ? AT1846S_MODE_DMR : AT1846S_MODE_FM) &&
 		  at1846s_set_freq(&rf, hz, hz) && at1846s_set_rx_tone(&rf, rx_tone_type, value) &&
 		  at1846s_set_state(&rf, AT1846S_STATE_RX);
+	tune_set(rxtune_duty(hz));	// the front end's tuning voltage (rxtune.h)
 	return ok;
 }
 
@@ -269,9 +273,9 @@ static bool bench_pin(uint8_t port, uint8_t pin, uint32_t *val, bool write)
 	return true;
 }
 
-// Chip 2, a bring-up aid: PA6 as TIMER2 channel 0's PWM, 12 bits at about 29 kHz (the AT-D868UV's "12-bit PWM, a
-// tuning voltage probably", hardware-anytone.md 4.3). A write sets the duty 0..4095; 0xFFFF releases PA6 to an input.
-// A read gives the duty, or 0xFFFF when released
+// PA6 as TIMER2 channel 0's PWM, 12 bits at about 29 kHz: the receive front end's tuning voltage, set by rx() from
+// rxtune.h. Chip 2 on the debug link reads it and, for bench work, overrides it until the next retune: a write sets
+// the duty 0..4095, 0xFFFF releases PA6 to an input; a read gives the duty, or 0xFFFF when released
 #define TUNE_TIMER		TIMER_BASE(2)	// GD32 TIMER2 (the STM32's TIM3), on APB1
 #define TUNE_TOP		4095u
 #define TIMER_CHCTL0_REG(b)	GD32_REG((b) + 0x18u)

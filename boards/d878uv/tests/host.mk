@@ -27,3 +27,11 @@ d878uvLedTest: $(HERE)d878uvLedTest.c $(HERE)../leds.h
 
 run-boards:: d878uvLedTest
 	./d878uvLedTest
+
+# The receive front end's tuning voltage (rxtune.h)
+TESTS   += d878uvRxTuneTest
+d878uvRxTuneTest: $(HERE)d878uvRxTuneTest.c $(HERE)../rxtune.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvRxTuneTest
+	./d878uvRxTuneTest
