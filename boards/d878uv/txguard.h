@@ -14,6 +14,12 @@
 #define D878UV_TX_BENCH		0
 #endif
 #define TXG_BENCH_LIMIT_MS	3000u
+// A dry bench build (D878UV_TX_DRY=1, with D878UV_TX_BENCH=1): a key-up succeeds but keys nothing, so the baseband runs
+// a DMR transmission (its burst line, PD0, toggles) with the RF chip and every PA line off. For the transmit plan's
+// burst line check
+#ifndef D878UV_TX_DRY
+#define D878UV_TX_DRY		0
+#endif
 
 // The key-up made at keyed_ms has run its limit by now_ms (the millisecond counter may wrap between them)
 static inline bool txg_expired(uint32_t keyed_ms, uint32_t now_ms, uint32_t limit_ms)

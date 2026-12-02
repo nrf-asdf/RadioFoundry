@@ -86,7 +86,8 @@
 #define PIN_RF_SAFE_PA4		GPIOA, MCU_PIN(4)
 #define PIN_RF_SAFE_PA5		GPIOA, MCU_PIN(5)
 #define PIN_RF_SAFE_PC4		GPIOC, MCU_PIN(4)
-#define PIN_RF_SAFE_PD0		GPIOD, MCU_PIN(0)
+#define PIN_RF_SAFE_PD0		GPIOD, MCU_PIN(0)	// the baseband's burst line, an input (hardware-anytone.md 4.3)
+#define PIN_DMR_TX_BURST	GPIOD, MCU_PIN(0)
 #define PIN_RF_SAFE_PE6		GPIOE, MCU_PIN(6)
 
 #endif

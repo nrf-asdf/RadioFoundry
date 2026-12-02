@@ -112,7 +112,7 @@ void board_rf_safe(void)
 	mcu_pin_in(PIN_RF_SAFE_PA4, MCU_PULL_NONE);
 	mcu_pin_in(PIN_RF_SAFE_PA5, MCU_PULL_NONE);
 	mcu_pin_in(PIN_RF_SAFE_PC4, MCU_PULL_NONE);
-	mcu_pin_in(PIN_RF_SAFE_PD0, MCU_PULL_NONE);
+	mcu_pin_in(PIN_RF_SAFE_PD0, MCU_PULL_UP);	// the burst line: an input; high when nothing drives it (pa_gate_can_key)
 	mcu_pin_in(PIN_RF_SAFE_PE6, MCU_PULL_NONE);
 }
 

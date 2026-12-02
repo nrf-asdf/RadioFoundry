@@ -100,6 +100,8 @@ static bool rf_gpio_apply(void)
 // The 26 MHz reference (hardware-anytone.md 1): reg 0x05's special word at its harmonics
 static const at1846s_spur_cfg_t spur = { .step_hz = 6500000u, .step_r05 = AT1846S_R05_26M };
 
+static void burst_init(void);
+
 static void init(void)
 {
 	mcu_pin_out(PIN_RF_SEN, true, false);
@@ -107,6 +109,7 @@ static void init(void)
 	mcu_pin_in(PIN_RF_SDIO, MCU_PULL_NONE);
 	mcu_pin_out(PIN_SPK_MUTE, !D878UV_SPK_ON_LEVEL, false);	// speaker off until audio(true)
 	mcu_pin_out(PIN_VOICE_SPK, false, false);			// the baseband's voice off until a DMR call plays
+	burst_init();
 	rfbus_3w_attach(&bus3w, &pins);
 	at1846s_bus_from_rfbus(&chip_bus, &bus3w.bus);
 	at1846s_attach(&rf, &chip_bus);
@@ -178,8 +181,46 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 		return false;
 	}
 	keyed_ms = hal_millis();
-	keyed = false;		// no RF path yet (the plan's Task 3)
-	return false;
+	keyed = D878UV_TX_DRY;	// dry: keyed with nothing on (txguard.h); otherwise no RF path yet (the plan's Task 3)
+	return keyed;
+}
+
+// The baseband's burst line, PD0 (hardware-anytone.md 4.3): its edges counted on EXTI 0, both edges, for the modem's
+// burst_edges and the diagnostics; the PA gate (boards/anytone_family/pa_gate.h) acts on them in a later task
+#define BURST_LINE	(1u << 0)
+static volatile uint32_t burst_edges;
+static volatile bool burst_level;
+
+void MCU_EXTI0_HANDLER(void)
+{
+	mcu_exti_clear(BURST_LINE);
+	bool burst = mcu_pin_read(PIN_DMR_TX_BURST);
+	if (burst != burst_level) {
+		burst_level = burst;
+		burst_edges++;
+	}
+}
+
+static void burst_init(void)
+{
+	mcu_pin_in(PIN_DMR_TX_BURST, MCU_PULL_UP);
+	burst_level = mcu_pin_read(PIN_DMR_TX_BURST);
+	mcu_exti_route(GPIOD, 0);
+	mcu_exti_both_edges(BURST_LINE);
+	mcu_exti_clear(BURST_LINE);
+	NVIC_SetPriority(MCU_EXTI0_IRQn, 3);	// above the RTOS's syscall level: the handler makes no RTOS calls
+	NVIC_EnableIRQ(MCU_EXTI0_IRQn);
+	mcu_exti_enable(BURST_LINE);
+}
+
+uint32_t d878uv_burst_edges(void)
+{
+	return burst_edges;
+}
+
+bool d878uv_burst_level(void)
+{
+	return mcu_pin_read(PIN_DMR_TX_BURST);
 }
 
 static void tx_off(void)

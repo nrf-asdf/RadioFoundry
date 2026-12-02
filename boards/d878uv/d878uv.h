@@ -29,6 +29,8 @@ extern const hal_radio_t d878uv_radio;
 bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, bool write);	// chip 0: the AT1846S
 bool d878uv_rf_ok(void);	// the AT1846S answered its ID and took its init
 uint16_t d878uv_rf_flags(void);	// its reg 0x1C as the last status read it
+uint32_t d878uv_burst_edges(void);	// the baseband's burst line (PD0): edges seen, never reset
+bool d878uv_burst_level(void);
 
 // --- DMR baseband (modem_d878uv.c) ---
 // CARRIER_READY's "ready" value: 2, ready with the demodulated phase reversed (measured on the air: with 1 no call

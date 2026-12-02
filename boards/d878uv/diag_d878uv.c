@@ -107,6 +107,11 @@ bool d878uv_diag_line(uint8_t i, char *buf, uint8_t len)
 		put_u(&o, st.chip_restarts);
 		put(&o, " uns ");
 		put_u(&o, st.rx_unsupported);
+	} else if (i == 4) {
+		put(&o, "burst edges ");
+		put_u(&o, d878uv_burst_edges());
+		put(&o, " level ");
+		put_u(&o, d878uv_burst_level());
 #endif
 	} else {
 		return false;
