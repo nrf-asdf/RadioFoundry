@@ -59,3 +59,11 @@ d878uvTxGuardTest: $(HERE)d878uvTxGuardTest.c $(HERE)../txguard.h
 
 run-boards:: d878uvTxGuardTest
 	./d878uvTxGuardTest
+
+# The family's PA gate (boards/anytone_family/pa_gate.h), with the cases its first board measured
+TESTS   += d878uvPaGateTest
+d878uvPaGateTest: $(HERE)d878uvPaGateTest.c $(HERE)../../anytone_family/pa_gate.h
+	$(CC) $(CFLAGS) -I$(dir $<)../../anytone_family -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvPaGateTest
+	./d878uvPaGateTest
