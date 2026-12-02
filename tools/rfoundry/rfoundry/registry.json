@@ -6592,7 +6592,7 @@
    "stub": {
     "tool": "f4stub",
     "id": 8,
-    "tested": false,
+    "tested": true,
     "boot_end": 134234112,
     "hse": null,
     "spi": null,
