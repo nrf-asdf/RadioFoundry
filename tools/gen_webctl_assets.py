@@ -37,11 +37,17 @@ def key_bits(header):
     return {n[4:].lower(): i for i, n in enumerate(names) if n.startswith("KEY_") and n != "KEY_COUNT"}
 
 
+def has_key_enum(path):
+    """True when the header holds the key enum (comments stripped)."""
+    with open(path, encoding="utf-8") as fh:
+        return bool(ENUM.search(re.sub(r"//[^\n]*|/\*.*?\*/", "", fh.read(), flags=re.S)))
+
+
 def key_header(board):
-    """The header with the board's key enum: boards/BOARD/BOARD.h, else the first header that has one in the board's
+    """The header with the board's key enum: boards/BOARD/BOARD.h when it has it, else the first header that has one in the board's
     directory or in a boards/<family> directory its board.mk lists in BOARD_DIRS (boards/uv380_family/uvf.h)."""
     own = os.path.join(ROOT, "boards", board, board + ".h")
-    if os.path.exists(own):
+    if os.path.exists(own) and has_key_enum(own):
         return own
     dirs = [os.path.join("boards", board)]
     try:
@@ -54,10 +60,8 @@ def key_header(board):
     for d in dirs:
         full = os.path.join(ROOT, d)
         for f in sorted(os.listdir(full)) if os.path.isdir(full) else ():
-            if f.endswith(".h"):
-                with open(os.path.join(full, f), encoding="utf-8") as fh:
-                    if ENUM.search(re.sub(r"//[^\n]*|/\*.*?\*/", "", fh.read(), flags=re.S)):
-                        return os.path.join(full, f)
+            if f.endswith(".h") and has_key_enum(os.path.join(full, f)):
+                return os.path.join(full, f)
     raise SystemExit("boards/%s: no header with the key enum (an enum ending in KEY_COUNT)" % board)
 
 

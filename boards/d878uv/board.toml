@@ -30,15 +30,15 @@ code = "GD"
 usb_ids = ["28E9:018A"]
 name = "GD32F303"
 level = "bring-up"
-notice = "Bring-up: receive only. To go back, write the manufacturer's firmware file through the factory update mode."
+notice = "Bring-up: receive only, no transmit yet. To go back, write the manufacturer's firmware file through the factory update mode."
 identify = "With the manufacturer's firmware, the radio connects over USB as 28E9:018A and its PC mode answers D878UV2."
 runs = { board = "d878uv" }
 
 [status]
 level = "bring-up"
 summary = """\
-Bring-up on one radio: the pin map is measured (docs/testing/d878uv-bringup.md). Receive only; \
-the display, keys, storage and receivers are being brought up."""
+Bring-up on one radio (docs/testing/d878uv-bringup.md): FM and DMR receive with voice, the volume knob, the display, \
+keys, storage and updates through the flash stub work. Transmit isn't written yet."""
 release = "testing"
 
 # The vendor bootloader (0x08000000..0x08003FFF) is never written; the image goes to 0x08004000 through the factory
