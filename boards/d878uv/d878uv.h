@@ -18,6 +18,7 @@ extern const hal_radio_t d878uv_radio;
 // bits as checked on the radio. A bench build can try others: make BOARD=d878uv D878UV_DEFS=-DD878UV_MADCTL_XOR=0xC8
 #ifndef D878UV_MADCTL_XOR
 #define D878UV_MADCTL_XOR	0x08u
+#endif
 // --- Radio (radio_d878uv.c) ---
 // The speaker amplifier line's level that turns it on (PIN_SPK_MUTE): high, measured (low at idle is quiet, high plays).
 // The opposite of the family's other GD32 board, where the same pin mutes
@@ -63,7 +64,6 @@ uint16_t d878uv_nand_id(void);	// manufacturer << 8 | device, 0 before the probe
 const cal878_t *d878uv_cal(void);	// the calibration block as read at start, NULL if unread (valid inside says if usable)
 uint32_t d878uv_cal_ecc_fails(void);	// pages of the calibration read that failed ECC
 
-#endif
 // The display and the keypad share PE7-PE14: a flush and a key scan each hold this (display_d878uv.c)
 void d878uv_display_lock(void);
 void d878uv_display_unlock(void);

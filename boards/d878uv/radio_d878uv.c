@@ -387,7 +387,8 @@ static void tune_set(uint32_t duty)
 	tune_duty = duty;
 }
 
-// Chip 3, a bring-up aid: PA5 as DAC channel 1 (12 bits; the AT-D868UV's "DAC channel 2, configured, use not seen",
+#if D878UV_BENCH_TXPATH
+// Chip 3 (bench builds only), a bring-up aid: PA5 as DAC channel 1 (12 bits; the AT-D868UV's "DAC channel 2, configured, use not seen",
 // hardware-anytone.md 4.3). A write sets 0..4095; 0xFFFF switches the channel off and makes PA5 an input again. A read
 // gives the value, or 0xFFFF when off. Nothing keys the transmitter: tx() refuses and the PA lines stay off
 static uint32_t dac5_value = 0xFFFFu;
@@ -409,7 +410,6 @@ static void dac5_set(uint32_t v)
 	dac5_value = v;
 }
 
-#if D878UV_BENCH_TXPATH
 // Chip 4 (bench builds only): PA4 as DAC channel 0, the AT-D868UV's transmit power DAC. A write sets 0..4095; 0xFFFF
 // switches it off and makes PA4 an input
 static uint32_t dac4_value = 0xFFFFu;
@@ -443,13 +443,15 @@ bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, boo
 		return true;
 	}
 #endif
-	if (chip == 3) {
+#if D878UV_BENCH_TXPATH
+	if (chip == 3) {	// PA5's DAC is on the transmit side: bench builds only, as PA4's (chip 4)
 		if (write) {
 			dac5_set(*val);
 		}
 		*val = dac5_value;
 		return true;
 	}
+#endif
 #if CONFIG_DMR
 #if D878UV_AUDIO_HUNT
 	if (chip == 7) {
@@ -486,7 +488,9 @@ bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, boo
 	if (chip == 1) {
 		return bench_pin(page, reg, val, write);
 	}
-	if (chip != 0 || !rf_ok || page > 1u || reg > 0x7Fu) {
+	// Page 0 only, and not the page register 0x7F: a page change or a page-1 access from the debug link's task would
+	// leave the driver's page state wrong for the radio task's next write (as the other AT1846S boards refuse it)
+	if (chip != 0 || !rf_ok || page != 0u || reg >= 0x7Fu) {
 		return false;
 	}
 	if (write) {

@@ -7,7 +7,7 @@
 // Each step holds until a played call has kept the speaker amplifier on for HUNT_HEARD_MS, or HUNT_MAX_MS passes; the
 // number shows green while the amplifier is on. Every step puts its line back before the next. The task holds the
 // display's lock, so the screen and the keys stop: power off to end it. The transmit path's lines (PC4, PE6, PA4,
-// PA5) are never touched
+// PA5, PD0) are never touched
 #include "config.h"
 
 #if D878UV_AUDIO_HUNT && CONFIG_DMR
@@ -32,11 +32,11 @@ typedef struct {
 	uint8_t level;		// K_PIN: the level driven
 } step_t;
 
-// Every MCU line not yet tied to a role, but the transmit path's, SWD, USB, the baseband's strap and PA0 (held low by
-// the board: not driven high)
+// Every MCU line not yet tied to a role, but the transmit path's (PD0 among them: the baseband's burst line, an input),
+// SWD, USB, the baseband's strap and PA0 (held low by the board: not driven high)
 static const uint8_t pins[][2] = {
 	{ 4, 0 }, { 2, 3 }, { 0, 1 }, { 2, 13 }, { 1, 9 }, { 2, 10 }, { 2, 11 }, { 0, 9 }, { 0, 2 }, { 0, 3 },
-	{ 2, 0 }, { 2, 1 }, { 2, 2 }, { 2, 14 }, { 2, 15 }, { 2, 6 }, { 2, 7 }, { 3, 1 }, { 3, 7 }, { 3, 0 },
+	{ 2, 0 }, { 2, 1 }, { 2, 2 }, { 2, 14 }, { 2, 15 }, { 2, 6 }, { 2, 7 }, { 3, 1 }, { 3, 7 },
 };
 static const uint8_t rf_gpios[] = { 1, 2, 5 };
 
