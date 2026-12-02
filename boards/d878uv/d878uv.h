@@ -29,6 +29,7 @@ extern const hal_radio_t d878uv_radio;
 bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, bool write);	// chip 0: the AT1846S
 bool d878uv_rf_ok(void);	// the AT1846S answered its ID and took its init
 uint16_t d878uv_rf_flags(void);	// its reg 0x1C as the last status read it
+void d878uv_tx_log(uint32_t *keys, uint32_t *refused, uint32_t *last_ms, uint32_t *len_ms, bool *chip_on);
 uint32_t d878uv_burst_edges(void);	// the baseband's burst line (PD0): edges seen, never reset
 bool d878uv_burst_level(void);
 

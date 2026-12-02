@@ -112,6 +112,20 @@ bool d878uv_diag_line(uint8_t i, char *buf, uint8_t len)
 		put_u(&o, d878uv_burst_edges());
 		put(&o, " level ");
 		put_u(&o, d878uv_burst_level());
+	} else if (i == 5) {
+		uint32_t k, r, at, dur;
+		bool on;
+		d878uv_tx_log(&k, &r, &at, &dur, &on);
+		put(&o, "txlog keys ");
+		put_u(&o, k);
+		put(&o, " refused ");
+		put_u(&o, r);
+		put(&o, " last_at_ms ");
+		put_u(&o, at);
+		put(&o, " len_ms ");
+		put_u(&o, dur);
+		put(&o, " chip_tx ");
+		put_u(&o, on);
 #endif
 	} else {
 		return false;

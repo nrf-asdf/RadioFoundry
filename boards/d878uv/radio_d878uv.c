@@ -76,6 +76,7 @@ static at1846s_bus_t chip_bus;
 static at1846s_t rf;
 static bool rf_ok;
 static radio_mode_t mode;
+static uint32_t rx_hz;		// the receive frequency rx() last tuned (tx_off returns to it)
 static bool uhf;
 static at1846s_tone_t rx_tone_type;
 static uint16_t last_flags;	// reg 0x1C as the last status read it (diag)
@@ -156,6 +157,7 @@ static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 	uint16_t value;
 	rx_tone_type = tone_of(rx_tone, &value);
 	uhf = hz >= 300000000u;
+	rx_hz = hz;
 	bool ok = at1846s_set_bandwidth(&rf, bw == RADIO_BW_25K ? AT1846S_BW_25K : AT1846S_BW_12K5) &&
 		  at1846s_set_mode(&rf, mode == RADIO_MODE_DMR ? AT1846S_MODE_DMR : AT1846S_MODE_FM) &&
 		  rf_gpio_apply() &&
@@ -171,18 +173,84 @@ static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 // later tasks; until then a permitted key-up still refuses
 static bool keyed;
 static uint32_t keyed_ms;
+// The bench's key-up log (diag): key-ups that keyed the RF chip, refused ones, and the last one's start, length and
+// whether the chip read back in transmit
+static uint32_t tx_keys, tx_refused, tx_last_ms, tx_last_len_ms;
+static bool tx_last_on;
+
+#if D878UV_TX_BENCH
+// The bench's PA level: PA4's DAC word, set through the debug link (chip 9) and capped (txguard.h); 0 until set
+static uint16_t bench_dac;
+
+static void pa_dac(bool on, uint16_t v)
+{
+	if (!on) {
+		if (mcu_dac_clocked()) {
+			mcu_dac_write(0, 0);
+			DAC_CTL &= ~DAC_CTL_DEN0;
+		}
+		return;
+	}
+	mcu_dac_init(0);
+	mcu_dac_write(0, v);
+}
+#endif
 
 static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_tone)
 {
 	(void)bw;
 	(void)power;
 	(void)tx_tone;
-	if (!txg_may_key(D878UV_TX_BENCH, board_in_band(hz, true), board_in_band(hz, false))) {
+	if (!rf_ok || !txg_may_key(D878UV_TX_BENCH, board_in_band(hz, true), board_in_band(hz, false))) {
 		return false;
 	}
 	keyed_ms = hal_millis();
-	keyed = D878UV_TX_DRY;	// dry: keyed with nothing on (txguard.h); otherwise no RF path yet (the plan's Task 3)
-	return keyed;
+	if (D878UV_TX_DRY) {
+		keyed = true;	// dry: keyed with nothing on (txguard.h)
+		return true;
+	}
+#if D878UV_TX_BENCH
+	if (mode != RADIO_MODE_FM) {
+		return false;	// DMR transmit: the transmit plan's Task 6
+	}
+	// An FM carrier (the transmit plan's Task 3): the RF chip into transmit, then the antenna path (PC4) and the
+	// transmitter (PE6), then the PA's level last
+	if (!at1846s_set_freq(&rf, hz, hz) || !at1846s_set_state(&rf, AT1846S_STATE_FM_TX)) {
+		board_rf_safe();
+		tx_refused++;
+		return false;
+	}
+	uint16_t ctl = 0;
+	tx_last_on = at1846s_read(&rf, 0, 0x30, &ctl) && (ctl & (1u << 6)) != 0;
+	tx_keys++;
+	tx_last_ms = keyed_ms;
+	mcu_pin_out(PIN_RF_SAFE_PC4, true, false);
+	mcu_pin_out(PIN_RF_SAFE_PE6, true, false);
+	pa_dac(true, bench_dac);
+	keyed = true;
+	return true;
+#else
+	return false;
+#endif
+}
+
+static void tx_off(void)
+{
+	if (keyed) {
+		tx_last_len_ms = hal_millis() - keyed_ms;
+	}
+	keyed = false;
+#if D878UV_TX_BENCH
+	pa_dac(false, 0);	// the PA's level off first
+#endif
+	board_rf_safe();	// the transmitter's lines off before the RF chip changes state
+	if (rf_ok) {
+		// Back to receive on the channel as it was tuned: the core doesn't retune after a transmission (the receiver
+		// stayed off after the first keys, measured)
+		(void)at1846s_set_state(&rf, AT1846S_STATE_IDLE);
+		(void)at1846s_set_freq(&rf, rx_hz, rx_hz);
+		(void)at1846s_set_state(&rf, AT1846S_STATE_RX);
+	}
 }
 
 // The baseband's burst line, PD0 (hardware-anytone.md 4.3): its edges counted on EXTI 0, both edges, for the modem's
@@ -213,6 +281,15 @@ static void burst_init(void)
 	mcu_exti_enable(BURST_LINE);
 }
 
+void d878uv_tx_log(uint32_t *keys, uint32_t *refused, uint32_t *last_ms, uint32_t *len_ms, bool *chip_on)
+{
+	*keys = tx_keys;
+	*refused = tx_refused;
+	*last_ms = tx_last_ms;
+	*len_ms = tx_last_len_ms;
+	*chip_on = tx_last_on;
+}
+
 uint32_t d878uv_burst_edges(void)
 {
 	return burst_edges;
@@ -223,11 +300,6 @@ bool d878uv_burst_level(void)
 	return mcu_pin_read(PIN_DMR_TX_BURST);
 }
 
-static void tx_off(void)
-{
-	keyed = false;
-	board_rf_safe();
-}
 
 static uint8_t vol_pct = 100;	// the volume (vol_apply, below)
 static int16_t hpl_sent = -1;
@@ -489,6 +561,16 @@ bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, boo
 			dac5_set(*val);
 		}
 		*val = dac5_value;
+		return true;
+	}
+#endif
+#if D878UV_TX_BENCH
+	// Chip 9 (transmit bench builds): the PA level for the next key-up, PA4's DAC word, capped (txguard.h)
+	if (chip == 9) {
+		if (write) {
+			bench_dac = txg_bench_dac(*val);
+		}
+		*val = bench_dac;
 		return true;
 	}
 #endif

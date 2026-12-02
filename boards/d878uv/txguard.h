@@ -21,6 +21,14 @@
 #define D878UV_TX_DRY		0
 #endif
 
+// The bench's power DAC (PA4, 12 bits) never past this until the transmit plan's power task: the owner skipped the
+// stock reference, so power steps up from 0 and stops at the first clear reading on the measuring radio
+#define TXG_BENCH_DAC_MAX	960u	// the calibration's Low level at 433 MHz (0x3C << 4), the owner's choice (512 was below the PA's turn-on)
+static inline uint16_t txg_bench_dac(uint32_t want)
+{
+	return (uint16_t)(want > TXG_BENCH_DAC_MAX ? TXG_BENCH_DAC_MAX : want);
+}
+
 // The key-up made at keyed_ms has run its limit by now_ms (the millisecond counter may wrap between them)
 static inline bool txg_expired(uint32_t keyed_ms, uint32_t now_ms, uint32_t limit_ms)
 {
