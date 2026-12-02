@@ -60,6 +60,16 @@ static void flush(const void *fb, const uint16_t *palette, uint16_t y0, uint16_t
 	}
 }
 
+#if D878UV_AUDIO_HUNT
+// The audio hunt's own drawing, with the display's lock already held (audiohunt_d878uv.c)
+void d878uv_display_fill(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1, uint16_t rgb565)
+{
+	if (ready) {
+		st7735_fill_raw(&panel, x0, y0, x1, y1, rgb565);
+	}
+}
+#endif
+
 static void set_backlight(uint8_t percent)
 {
 	mcu_pin_write(PIN_BACKLIGHT, percent > 0);

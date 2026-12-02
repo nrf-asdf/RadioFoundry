@@ -369,6 +369,19 @@ bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, boo
 		*val = dac5_value;
 		return true;
 	}
+#if CONFIG_DMR
+#if D878UV_AUDIO_HUNT
+	if (chip == 7) {
+		d878uv_hunt_start();	// the audio hunt's start (audiohunt_d878uv.c)
+		*val = 1;
+		return true;
+	}
+#endif
+	// Chip 6, a bring-up aid: a TLV320AIC3204 register written through the modem (page, register, value); write only
+	if (chip == 6) {
+		return write && *val <= 0xFFu && d878uv_modem_codec_write(page, reg, (uint8_t)*val);
+	}
+#endif
 	if (chip == 2) {
 		if (write) {
 			tune_set(*val);
@@ -412,3 +425,18 @@ const hal_radio_t d878uv_radio = {
 	.status = status,
 	.audio = audio,
 };
+
+// board.chip_reg_bytes (debuglink.md 3.24): chip 5 is the baseband's fields of any length (page = the packet TYPE,
+// reg = the field ID), as on the family's other board
+int d878uv_chip_reg_bytes(uint8_t chip, uint8_t pg, uint8_t reg, const uint8_t *data, uint8_t n, uint8_t *out,
+			  uint8_t cap)
+{
+#if CONFIG_DMR
+	if (chip == 5) {
+		return d878uv_modem_field_bytes(pg, reg, data, n, out, cap);
+	}
+#else
+	(void)chip, (void)pg, (void)reg, (void)data, (void)n, (void)out, (void)cap;
+#endif
+	return -1;
+}

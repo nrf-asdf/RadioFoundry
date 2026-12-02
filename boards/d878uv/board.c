@@ -92,6 +92,7 @@ const board_t board = {
 #endif
 #if CONFIG_DIAG
 	.diag_line = d878uv_diag_line,
+	.chip_reg_bytes = d878uv_chip_reg_bytes,
 #endif
 };
 
@@ -132,5 +133,8 @@ void board_init(void)
 #endif
 #if CONFIG_DMR
 	d878uv_modem_init();
+#if D878UV_AUDIO_HUNT
+	d878uv_hunt_init();
+#endif
 #endif
 }

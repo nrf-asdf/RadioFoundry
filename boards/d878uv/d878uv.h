@@ -46,6 +46,16 @@ void d878uv_modem_carrier(bool carrier);
 const char *d878uv_modem_codec(void);
 bool d878uv_modem_booting(void);
 uint8_t d878uv_modem_boot_result(void);	// sct_boot_result_t
+bool d878uv_modem_codec_write(uint8_t page, uint8_t reg, uint8_t value);	// bench: one codec register
+#ifndef D878UV_AUDIO_HUNT
+#define D878UV_AUDIO_HUNT	0
+#endif
+void d878uv_hunt_init(void);		// audiohunt_d878uv.c, bench builds only
+void d878uv_hunt_start(void);
+void d878uv_display_fill(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1, uint16_t rgb565);
+int d878uv_modem_field_bytes(uint8_t type, uint8_t id, const uint8_t *data, uint8_t n, uint8_t *out, uint8_t cap);
+int d878uv_chip_reg_bytes(uint8_t chip, uint8_t pg, uint8_t reg, const uint8_t *data, uint8_t n, uint8_t *out,
+			  uint8_t cap);	// radio_d878uv.c
 #endif
 
 // --- SPI NAND (nand_d878uv.c) ---

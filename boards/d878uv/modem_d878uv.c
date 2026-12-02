@@ -10,8 +10,11 @@
 #include "config.h"
 #if CONFIG_DMR	// the whole file
 #include "../anytone_family/hpi_gpio.h"
+#include "pins.h"
+#include "mcu_io.h"
 #include "modem/sct/sct_host.h"
 #include "modem/sct/sct_dmr.h"
+#include "modem/sct/sct_pkt.h"
 #include "hal_time.h"
 #include "FreeRTOS.h"
 #include "semphr.h"
@@ -26,6 +29,10 @@
 // CRC-32 (zlib) of the 2048-byte boot block every stock image holds (SHA-256 743515b9...): the slot holds it, not an
 // erased page or something else
 #define BOOT_BLOCK_CRC32	0x024F600Au
+
+#ifndef D878UV_NO_MODEM
+#define D878UV_NO_MODEM		0
+#endif
 
 extern const uint8_t __codec_slot[];
 
@@ -200,6 +207,13 @@ static void modem_task(void *arg)
 bool d878uv_modem_init(void)
 {
 	sct_dmr_init(&port);
+#if D878UV_NO_MODEM
+	// Bench build: the modem never powered, so the codec it sets up has no clock either (finding the speaker's tone)
+	mcu_pin_out(PIN_SCT_ENABLE, false, false);
+	boot_result = SCT_BOOT_NO_BLOCK;
+	boot_done = true;
+	return false;
+#endif
 	if (!block_present()) {
 		boot_result = SCT_BOOT_NO_BLOCK;
 		boot_done = true;
@@ -216,6 +230,54 @@ void d878uv_modem_carrier(bool carrier)
 	if (booted) {
 		sct_dmr_carrier(carrier ? D878UV_CR_READY : 0);
 	}
+}
+
+// A codec register write through the chip (bench work, the debug link's chip 6): false while it isn't running
+bool d878uv_modem_codec_write(uint8_t page, uint8_t reg, uint8_t value)
+{
+	uint8_t p[SCT_CODEC_PKT_BYTES];
+	const sct_codec_write_t w = { page, reg, value };
+
+	if (!booted) {
+		return false;
+	}
+	sct_pkt_codec(p, &w);
+	port_lock(NULL);
+	bool ok = port_send(p, sizeof(p), NULL);
+	port_unlock(NULL);
+	return ok;
+}
+
+#define FIELD_WAIT_MS	200	// the manual's 40 ms for most fields, with room for a busy modem task
+
+// A baseband field for the debug link (chip 5, as on the family's other board): a write sends n bytes as the field, a
+// query (n == 0) its ID alone. Returns the answer's bytes copied to out (at most cap), 0 for a plain ACK, -1: not
+// booted, a wrong length, the engine's slot busy, refused or no answer in FIELD_WAIT_MS
+int d878uv_modem_field_bytes(uint8_t type, uint8_t id, const uint8_t *data, uint8_t n, uint8_t *out, uint8_t cap)
+{
+	uint8_t got = 0;
+	int res = -1;
+	bool query = n == 0;
+	int flen = sct_field_len(id);
+
+	if (!booted || (!query && flen >= 0 && flen != n)) {
+		return -1;
+	}
+	if (sct_dmr_field_begin(type, id, data, n, query)) {
+		int t;
+		for (t = 0; t < FIELD_WAIT_MS; t += 2) {
+			int r = sct_dmr_field_poll(out, cap, &got);
+			if (r != 0) {
+				res = r < 0 ? -1 : got;
+				break;
+			}
+			vTaskDelay(pdMS_TO_TICKS(2));
+		}
+		if (t >= FIELD_WAIT_MS) {
+			sct_dmr_field_cancel();
+		}
+	}
+	return res;
 }
 
 const char *d878uv_modem_codec(void)

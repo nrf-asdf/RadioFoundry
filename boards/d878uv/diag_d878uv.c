@@ -3,6 +3,9 @@
 // AT-D878UVII Plus board diagnostics lines (the debug link's diag): the NAND and its range survey, the calibration
 #include <stddef.h>
 #include "d878uv.h"
+#if CONFIG_DMR
+#include "modem/sct/sct_dmr.h"
+#endif
 #include "config.h"
 #include "../anytone_family/nand_store.h"
 
@@ -83,6 +86,27 @@ bool d878uv_diag_line(uint8_t i, char *buf, uint8_t len)
 		put_x(&o, d878uv_rf_flags(), 4);
 		put(&o, " sct boot=");
 		put(&o, d878uv_modem_booting() ? "running" : r < sizeof(names) / sizeof(names[0]) ? names[r] : "?");
+	} else if (i == 3) {
+		// The modem's own counters, as the family's other board shows them: carrier readies, frames reported and
+		// those after an FEC error, NAKs, restarts, calls it couldn't play (uns), playback blocks
+		sct_dmr_stats_t st;
+		sct_dmr_get_stats(&st);
+		put(&o, "bb cr ");
+		put_u(&o, st.carrier);
+		put(&o, "/");
+		put_u(&o, st.carrier_sent);
+		put(&o, " rx ");
+		put_u(&o, st.rx_frames);
+		put(&o, " fec ");
+		put_u(&o, st.rx_fec);
+		put(&o, " nak ");
+		put_u(&o, st.naks);
+		put(&o, "/");
+		put_u(&o, st.last_nak);
+		put(&o, " rst ");
+		put_u(&o, st.chip_restarts);
+		put(&o, " uns ");
+		put_u(&o, st.rx_unsupported);
 #endif
 	} else {
 		return false;
