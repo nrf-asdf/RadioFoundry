@@ -59,6 +59,10 @@ typedef struct {
 	// engine ignores
 	const sct_codec_write_t *codec_tx;
 	const sct_codec_write_t *codec_rx;
+	// The number of writes at codec_tx and codec_rx, in order (0 = one): a setting that takes more than one register,
+	// such as the microphone's inputs and bias around a transmission
+	uint8_t codec_tx_count;
+	uint8_t codec_rx_count;
 	// Optional: a codec write that silences the microphone when the call is ending (tx_release), and its undo at
 	// the return to receive
 	const sct_codec_write_t *codec_mic_off;

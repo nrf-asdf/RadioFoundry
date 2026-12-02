@@ -79,7 +79,10 @@ static bool rf_ok;
 static radio_mode_t mode;
 static uint32_t rx_hz;		// the receive frequency rx() last tuned (tx_off returns to it)
 static uint32_t tx_hz;		// the frequency of the last key-up
-static int16_t tx_trim_10hz;	// the bench's transmit frequency offset, 10 Hz units (chip 10 reg 1)
+#ifndef D878UV_TX_TRIM_10HZ
+#define D878UV_TX_TRIM_10HZ	0
+#endif
+static int16_t tx_trim_10hz = D878UV_TX_TRIM_10HZ;	// the bench's transmit frequency offset, 10 Hz units (chip 10 reg 1)
 static bool uhf;
 static at1846s_tone_t rx_tone_type;
 static uint16_t last_flags;	// reg 0x1C as the last status read it (diag)

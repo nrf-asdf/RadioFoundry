@@ -7,6 +7,9 @@
 // screen comes up first
 #include <string.h>
 #include "d878uv.h"
+#ifndef D878UV_MIC_HUNT
+#define D878UV_MIC_HUNT	0
+#endif
 #include "config.h"
 #if CONFIG_DMR	// the whole file
 #include "../anytone_family/hpi_gpio.h"
@@ -187,9 +190,39 @@ static const sct_field_t tx_fields[] = {
 	{ SCT_F_MODOUT_CONFIG, sizeof(modout_config), modout_config },
 };
 
+// The microphone for transmit (transmit plan Task 6/7): during a transmission the right channel's inputs (page 1:
+// 0x37 positive, 0x39 negative) and the microphone bias (0x33), IN2R and the common mode again after (codec_rx). The
+// microphone's inputs aren't known: a bench build (D878UV_MIC_HUNT) steps through candidates, one per transmission,
+// for the owner's ear on the parrot's echo. Hunt 1: only IN1R gave anything (faint noises), so hunt 2 pairs it with
+// each negative input, with and without the bias (2026-12-02)
+// Hunts 2-3 (the right channel, 0x37/0x39/0x3C): every call carried sound, 25-35 dB under speech (the hotspot's
+// decode). The shared set-up puts the AGC and IN1L on the left channel (page 0 0x56/0x58, page 1 0x34): hunt 4 the
+// left channel, the right left as receive has it. Page 1: 0x33 bias, 0x34 left positive, 0x36 left negative (common
+// mode), 0x3B left MICPGA gain (0.5 dB steps; bit 7 mutes)
+#if D878UV_MIC_HUNT
+static const uint8_t mic_hunt[][4] = {	// 0x33, 0x34, 0x36, 0x3B
+	{ 0x50, 0x40, 0x40, 0x00 },	// bias, IN1L, 0 dB
+	{ 0x50, 0x40, 0x40, 0x28 },	// bias, IN1L, 20 dB
+	{ 0x50, 0x40, 0x40, 0x50 },	// bias, IN1L, 40 dB
+	{ 0x00, 0x40, 0x40, 0x50 },	// no bias, IN1L, 40 dB
+	{ 0x50, 0x04, 0x40, 0x50 },	// bias, IN3L, 40 dB
+	{ 0x50, 0x01, 0x40, 0x50 },	// bias, IN1R, 40 dB
+};
+static uint8_t mic_hunt_i;
+#endif
+static sct_codec_write_t mic_tx[4] = { { 1, 0x33, 0x00 }, { 1, 0x34, 0x80 }, { 1, 0x36, 0x40 }, { 1, 0x3B, 0x00 } };
+static const sct_codec_write_t mic_rx[1] = { { 1, 0x34, 0x80 } };	// the shared set-up's left input
+
 static uint8_t port_tx_fields(const sct_field_t **fields, void *ctx)
 {
 	(void)ctx;
+#if D878UV_MIC_HUNT
+	const uint8_t *h = mic_hunt[mic_hunt_i % (sizeof(mic_hunt) / sizeof(mic_hunt[0]))];
+	for (int k = 0; k < 4; k++) {
+		mic_tx[k].value = h[k];
+	}
+	mic_hunt_i++;
+#endif
 	uint16_t g = d878uv_mod_gain_get();
 	mod_gain[0] = (uint8_t)(g >> 8);
 	mod_gain[1] = (uint8_t)g;
@@ -205,6 +238,10 @@ static const sct_dmr_port_t port = {
 	.rx_settle_ms = 14,
 	.burst_edges = d878uv_burst_edges,
 	.tx_fields = port_tx_fields,
+	.codec_tx = mic_tx,
+	.codec_tx_count = 4,
+	.codec_rx = mic_rx,
+	.codec_rx_count = 1,
 	.start_fields = start_fields,
 	.start_count = sizeof(start_fields) / sizeof(start_fields[0]),
 	.ready = port_ready,

@@ -831,6 +831,48 @@ static int codec_count(const sct_codec_write_t *w)
 	return c;
 }
 
+// A board's codec writes as lists each way around a transmission (codec_tx_count, codec_rx_count): every write, in
+// order, before WORK_MODE transmit, and every undo after the return to receive
+static const sct_codec_write_t t_txl[3] = { { 1, 0x33, 0x50 }, { 1, 0x37, 0x40 }, { 1, 0x39, 0x10 } };
+static const sct_codec_write_t t_rxl[2] = { { 1, 0x37, 0x10 }, { 1, 0x39, 0x40 } };
+static const sct_dmr_port_t port_lists = {
+	.send = d_send, .call_option = { 0x41, 0x40, 0x42, 0x47, 0x08 }, .report_field = 0xFF,
+	.codec_tx = t_txl, .codec_tx_count = 3, .codec_rx = t_rxl, .codec_rx_count = 2,
+	.ready = d_ready, .lock = d_lock, .unlock = d_unlock,
+};
+
+static void test_dmr_codec_lists(void)
+{
+	dmr_config_t cfg = { .own_id = 1234567, .cc = 1, .access = DMR_ACCESS_IMPOLITE };
+	uint32_t t = 2000;
+
+	sct_dmr_init(&port_lists);
+	nsent = nev = 0;
+	CHECK(m->start(&cfg, on_event, NULL));
+	static const uint8_t a_start[] = { 0x1A, 0, 0x1D, 0, 0x79, 0, 0x77, 0, 0x7E, 0, 0x41, 0, 0x7A, 0, 0x6C, 0,
+					   0x1C, 0 };
+	chip_packet(a_start, sizeof(a_start), SCT_TYPE_DMR, t - 10);
+	sct_dmr_poll(t);
+	int before = nsent;
+	CHECK(tx_begin_answered(DMR_TIMING_OWN, 1, DMR_ACCESS_IMPOLITE));
+	int w = -1;
+	for (int i = before; i < nsent; i++) {
+		if (is_codec(i, &t_txl[0])) {
+			w = i;
+			break;
+		}
+	}
+	CHECK(w >= 0 && is_codec(w + 1, &t_txl[1]) && is_codec(w + 2, &t_txl[2]));
+	const uint8_t *d = sent_field(nsent - 1, SCT_F_WORK_MODE, NULL);
+	CHECK(d != NULL && d[0] == 2);
+	CHECK(codec_count(&t_rxl[0]) == 0 && codec_count(&t_rxl[1]) == 0);
+	m->tx_end();
+	far_done(t + 100);
+	CHECK(is_codec(nsent - 2, &t_rxl[0]) && is_codec(nsent - 1, &t_rxl[1]));
+	CHECK(codec_count(&t_txl[1]) == 1 && codec_count(&t_rxl[0]) == 1 && codec_count(&t_rxl[1]) == 1);
+	m->stop();
+}
+
 static void test_dmr_options(void)
 {
 	dmr_config_t cfg = { .own_id = 1234567, .cc = 1, .access = DMR_ACCESS_IMPOLITE };
@@ -2281,6 +2323,7 @@ int main(void)
 	test_dmr_rx_voice_count();
 	test_dmr_rx_fec_lc();
 	test_dmr_options();
+	test_dmr_codec_lists();
 	test_dmr_carrier();
 	test_dmr_carrier_ends_call();
 	test_dmr_health();
