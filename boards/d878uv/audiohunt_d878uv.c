@@ -43,7 +43,8 @@ static const uint8_t rf_gpios[] = { 1, 2, 5 };
 #define N_STEPS		(2u + 2u * (sizeof(pins) / sizeof(pins[0])) + 2u * sizeof(rf_gpios))
 
 static gd32_gpio_t *const ports[5] = { GPIOA, GPIOB, GPIOC, GPIOD, GPIOE };
-static volatile bool started;
+static volatile uint8_t started;	// 1: the DMR voice hunt; 2: the FM hunt (fm_hunt)
+
 
 static step_t step_at(uint32_t i)
 {
@@ -95,6 +96,41 @@ static void show(uint32_t n, bool amp)
 	digit(88, 19, (uint8_t)(n % 10u), color);
 }
 
+static void reg_write(uint8_t reg, uint16_t v)
+{
+	uint32_t w = v;
+	(void)d878uv_chip_reg(0, 0, reg, &w, true);
+}
+
+// The FM hunt: the AT1846S's voice path select (0x3A bits 14:12) through its eight values with the direct path open
+// (GPIO3 released; build with D878UV_FM_VIA_CODEC=0). Each step holds until the squelch has kept the amplifier on for
+// FM_HEARD_MS: the listener keys the other radio a few seconds at a time
+#define FM_HEARD_MS	3000u
+static void fm_hunt(void)
+{
+	for (uint32_t v = 0; v < 8u; v++) {
+		rf_gpio(0x9003u);
+		reg_write(0x3A, (uint16_t)(0x00C3u | (v << 12)));
+		uint32_t heard = 0, last = hal_millis();
+		bool was = false;
+		show(v, false);
+		while (heard < FM_HEARD_MS) {
+			vTaskDelay(pdMS_TO_TICKS(100));
+			uint32_t now = hal_millis();
+			bool amp = mcu_pin_read(GPIOA, MCU_PIN(7)) == D878UV_SPK_ON_LEVEL;
+			if (amp) {
+				heard += now - last;
+			}
+			last = now;
+			if (amp != was) {
+				show(v, amp);
+				was = amp;
+			}
+		}
+	}
+	reg_write(0x3A, 0x00C3u);
+}
+
 static void hunt_task(void *arg)
 {
 	(void)arg;
@@ -103,6 +139,13 @@ static void hunt_task(void *arg)
 	}
 	d878uv_display_lock();		// held for good: the screen is the hunt's
 	d878uv_display_fill(0, 0, 160, 128, 0x0000);
+	if (started == 2u) {
+		fm_hunt();
+		d878uv_display_fill(0, 0, 160, 128, 0x001F);	// all done: blue
+		for (;;) {
+			vTaskDelay(pdMS_TO_TICKS(1000));
+		}
+	}
 	for (uint32_t i = 0; i < N_STEPS; i++) {
 		step_t s = step_at(i);
 		gd32_gpio_t *g = ports[s.port];
@@ -147,9 +190,9 @@ static void hunt_task(void *arg)
 	}
 }
 
-void d878uv_hunt_start(void)
+void d878uv_hunt_start(uint8_t which)
 {
-	started = true;
+	started = which == 2u ? 2u : 1u;
 }
 
 void d878uv_hunt_init(void)

@@ -49,8 +49,11 @@ uint8_t d878uv_modem_boot_result(void);	// sct_boot_result_t
 bool d878uv_modem_codec_write(uint8_t page, uint8_t reg, uint8_t value);	// bench: one codec register
 void d878uv_volume_resend(void);	// radio_d878uv.c
 void d878uv_hunt_init(void);		// audiohunt_d878uv.c, bench builds only
-void d878uv_hunt_start(void);
+void d878uv_hunt_start(uint8_t which);	// 1 the DMR voice hunt, 2 the FM hunt
 int d878uv_modem_field_bytes(uint8_t type, uint8_t id, const uint8_t *data, uint8_t n, uint8_t *out, uint8_t cap);
+bool d878uv_modem_field(uint8_t type, uint8_t id, uint32_t *val, bool write);
+bool d878uv_modem_analog(bool on);	// FM through the baseband
+bool d878uv_modem_analog_lost(void);
 #endif
 #ifndef D878UV_AUDIO_HUNT
 #define D878UV_AUDIO_HUNT	0

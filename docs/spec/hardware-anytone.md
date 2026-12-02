@@ -277,11 +277,13 @@ The AT1846S's GPIO pins (register 0x1F, two bits each) are wired on this radio:
 | GPIO0 | Driven high: the receive front end (about 48 dB) |
 | GPIO7 | Driven low: the receive front end (about 15 dB) |
 | GPIO4 | Released: receive on; driven low cuts the receiver |
-| GPIO3 | Driven high: the AT1846S's own audio (the demodulated 4FSK in DMR) kept off the speaker |
+| GPIO3 | Driven high in both modes: on its own function the pin's signal reaches the speaker as a steady tone |
 
-The codec (TLV320AIC3204): the AT1846S's audio comes in on IN2R, which the baseband demodulates; the internal
-microphone is mixed into the same right channel by the baseband's own codec set-up, so with the speaker on and the
-microphone in the mix the radio feeds back. The receive tuning voltage on PA6 rises with frequency on both bands
+The codec (TLV320AIC3204): the AT1846S's audio comes in on IN2R; the internal microphone is mixed into the same right
+channel by the baseband's own codec set-up (positive and negative inputs), so with the speaker on the radio feeds back
+unless only IN2R and the common mode are routed. All received audio goes through the baseband: DMR voice from its
+vocoder, FM through its analog mode (the CT3258 Packet Interface document, analog voice call), out on the codec's HPL
+and through PE0 to the speaker. The receive tuning voltage on PA6 rises with frequency on both bands
 (measured points in the board's `rxtune.h`).
 
 Still open on this radio: the battery, volume knob and GPS inputs, the Bluetooth/APRS board's link and the transmit

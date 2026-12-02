@@ -53,6 +53,8 @@ static const sct_codec_write_t codec_writes[] = {
 	// the internal microphone in too, and the speaker fed back into it (session 45). Transmit will need the
 	// microphone routed back in: not written yet
 	{ 1, 0x37, 0x10 },
+	// ... and the negative input the common mode only: the microphone fed back through it in FM (session 47)
+	{ 1, 0x39, 0x40 },
 };
 // The digital mode speaker and microphone gains (Q16.11, 2048 = 0 dB): factory defaults
 static const uint8_t spk_gain[2] = { 0x05, 0x46 };
@@ -95,6 +97,7 @@ static const sct_host_t host = {
 	.voice = &voice,
 };
 
+static volatile bool analog_lost = true;	// set at each boot: the analog set-up must go again
 static volatile bool boot_done;		// the boot has ended, either way (modem_task)
 static volatile bool booted;		// false again while a restart boots the chip (modem_task)
 static sct_boot_result_t boot_result = SCT_BOOT_SILENT;
@@ -181,6 +184,7 @@ static void modem_task(void *arg)
 	boot_result = sct_host_boot(&host, &rx, BOOT_TIMEOUT_MS);
 	booted = boot_result == SCT_BOOT_OK;
 	boot_done = true;
+	analog_lost = true;
 	// After boot_done: the engine can hold the port's lock while it waits for the boot (port_ready), and the re-send
 	// takes that lock (a deadlock at start-up, measured: the radio stopped on its start screen)
 	d878uv_volume_resend();
@@ -199,6 +203,7 @@ static void modem_task(void *arg)
 			boot_result = sct_host_boot(&host, &rx, BOOT_TIMEOUT_MS);
 			vTaskPrioritySet(NULL, MODEM_TASK_PRIORITY);
 			booted = boot_result == SCT_BOOT_OK;
+			analog_lost = true;
 			d878uv_volume_resend();
 			sct_dmr_restarted(booted, hal_millis());
 		}
@@ -271,9 +276,11 @@ int d878uv_modem_field_bytes(uint8_t type, uint8_t id, const uint8_t *data, uint
 	if (!booted || (!query && flen >= 0 && flen != n)) {
 		return -1;
 	}
+	// VOCODER_SEL takes up to 3 s to answer (modem-sct.md 2)
+	int wait = type == 0x00u && id == 0x10u ? 3500 : FIELD_WAIT_MS;
 	if (sct_dmr_field_begin(type, id, data, n, query)) {
 		int t;
-		for (t = 0; t < FIELD_WAIT_MS; t += 2) {
+		for (t = 0; t < wait; t += 2) {
 			int r = sct_dmr_field_poll(out, cap, &got);
 			if (r != 0) {
 				res = r < 0 ? -1 : got;
@@ -281,11 +288,72 @@ int d878uv_modem_field_bytes(uint8_t type, uint8_t id, const uint8_t *data, uint
 			}
 			vTaskDelay(pdMS_TO_TICKS(2));
 		}
-		if (t >= FIELD_WAIT_MS) {
+		if (t >= wait) {
 			sct_dmr_field_cancel();
 		}
 	}
 	return res;
+}
+
+// FM through the baseband (the Packet Interface document's analog receive, its 2.5.3): the analog vocoder (16), analog
+// process mode (128), work mode receive, carrier ready 1 (its "reversed phase" value doesn't apply in analog). Back to
+// DMR: AMBE+2 (4) and layer 2 (2); the DMR engine's start sets the rest. The AnyTone's FM audio goes this way: the
+// AT1846S's audio into the codec's IN2R, the baseband's analog processing (de-emphasis, its filters), the codec's HPL,
+// PE0 (owner, 2026-12-02: voice; with the baseband idle, nothing). False: not booted or a field not answered
+#define SCT_F_VOCODER_SEL	0x10u
+#define SCT_F_PROCESS_MODE_ID	0x1Au
+#define SCT_F_WORK_MODE_ID	0x18u
+#define SCT_F_CARRIER_READY_ID	0x19u
+bool d878uv_modem_analog(bool on)
+{
+	static const uint8_t voc_fm[1] = { 16 }, voc_dmr[1] = { 4 };
+	static const uint8_t proc_fm[1] = { 128 }, proc_dmr[1] = { 2 };
+	static const uint8_t work_rx[3] = { 0x01, 0x00, 0x00 }, cr_on[1] = { 1 };
+
+	if (!booted) {
+		return false;
+	}
+	if (!on) {
+		return d878uv_modem_field_bytes(0, SCT_F_VOCODER_SEL, voc_dmr, 1, NULL, 0) == 0 &&
+		       d878uv_modem_field_bytes(0, SCT_F_PROCESS_MODE_ID, proc_dmr, 1, NULL, 0) == 0;
+	}
+	return d878uv_modem_field_bytes(0, SCT_F_VOCODER_SEL, voc_fm, 1, NULL, 0) == 0 &&
+	       d878uv_modem_field_bytes(0, SCT_F_PROCESS_MODE_ID, proc_fm, 1, NULL, 0) == 0 &&
+	       d878uv_modem_field_bytes(0, SCT_F_WORK_MODE_ID, work_rx, 3, NULL, 0) == 0 &&
+	       d878uv_modem_field_bytes(0, SCT_F_CARRIER_READY_ID, cr_on, 1, NULL, 0) == 0;
+}
+
+bool d878uv_modem_analog_lost(void)
+{
+	bool lost = analog_lost;
+	analog_lost = false;
+	return lost;
+}
+
+// board.chip_reg's baseband fields: a field of up to 4 bytes, MSB first (as the family's other board)
+bool d878uv_modem_field(uint8_t type, uint8_t id, uint32_t *val, bool write)
+{
+	int len = sct_field_len(id);
+	uint8_t d[4];
+
+	if (write) {
+		if (len < 0 || len > 4 || (len < 4 && (*val >> (8 * len)) != 0)) {
+			return false;
+		}
+		for (int i = 0; i < len; i++) {
+			d[i] = (uint8_t)(*val >> (8 * (len - 1 - i)));
+		}
+		return d878uv_modem_field_bytes(type, id, d, (uint8_t)len, NULL, 0) == 0;
+	}
+	int r = d878uv_modem_field_bytes(type, id, NULL, 0, d, sizeof(d));
+	if (r < 0) {
+		return false;
+	}
+	*val = 0;
+	for (int i = 0; i < r; i++) {
+		*val = (*val << 8) | d[i];
+	}
+	return true;
 }
 
 const char *d878uv_modem_codec(void)
