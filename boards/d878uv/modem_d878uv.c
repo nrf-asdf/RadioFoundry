@@ -181,6 +181,9 @@ static void modem_task(void *arg)
 	boot_result = sct_host_boot(&host, &rx, BOOT_TIMEOUT_MS);
 	booted = boot_result == SCT_BOOT_OK;
 	boot_done = true;
+	// After boot_done: the engine can hold the port's lock while it waits for the boot (port_ready), and the re-send
+	// takes that lock (a deadlock at start-up, measured: the radio stopped on its start screen)
+	d878uv_volume_resend();
 	if (!booted) {
 		sct_dmr_restarted(false, hal_millis());	// a fault of its own: restarted like a chip that went silent
 	}
@@ -196,6 +199,7 @@ static void modem_task(void *arg)
 			boot_result = sct_host_boot(&host, &rx, BOOT_TIMEOUT_MS);
 			vTaskPrioritySet(NULL, MODEM_TASK_PRIORITY);
 			booted = boot_result == SCT_BOOT_OK;
+			d878uv_volume_resend();
 			sct_dmr_restarted(booted, hal_millis());
 		}
 		if (booted) {

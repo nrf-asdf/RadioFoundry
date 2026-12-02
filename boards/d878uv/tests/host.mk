@@ -35,3 +35,11 @@ d878uvRxTuneTest: $(HERE)d878uvRxTuneTest.c $(HERE)../rxtune.h
 
 run-boards:: d878uvRxTuneTest
 	./d878uvRxTuneTest
+
+# The volume knob and its controls (volume.h)
+TESTS   += d878uvVolumeTest
+d878uvVolumeTest: $(HERE)d878uvVolumeTest.c $(HERE)../volume.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvVolumeTest
+	./d878uvVolumeTest
