@@ -166,12 +166,45 @@ static void port_unlock(void *ctx)
 // DMR_CALL_OPTION and REPORT_FIELD as the family's other board: the chip's own squelch off, so the board's carrier
 // reading (d878uv_modem_carrier) starts the sync search; four good CACH, two LC header repeats; every idle frame, CSBK,
 // LC header and terminator reported. CARRIER_READY says ready with the phase reversed (D878UV_CR_READY, measured)
+// Transmit: the modulator's gain and the modulation output's timing, the family's other board's measured values to start
+// from (UHF 0x0C60, VHF 0x2475; MODOUT_CONFIG byte 0 the LOR/LOL delay), sent before each transmission
+static const uint16_t mod_gain_default[2] = { 0x2475u, 0x0C60u };	// VHF, UHF
+static uint8_t mod_gain[2];
+static volatile uint16_t mod_gain_override;	// the bench's search (chip 10 reg 0), 0 = the default
+
+void d878uv_mod_gain_set(uint16_t g)
+{
+	mod_gain_override = g;
+}
+
+uint16_t d878uv_mod_gain_get(void)
+{
+	return mod_gain_override != 0 ? mod_gain_override : mod_gain_default[d878uv_tx_uhf() ? 1 : 0];
+}
+static const uint8_t modout_config[5] = { 0xEB, 0x10, 0x00, 0x00, 0x00 };
+static const sct_field_t tx_fields[] = {
+	{ SCT_F_MOD_GAIN, sizeof(mod_gain), mod_gain },
+	{ SCT_F_MODOUT_CONFIG, sizeof(modout_config), modout_config },
+};
+
+static uint8_t port_tx_fields(const sct_field_t **fields, void *ctx)
+{
+	(void)ctx;
+	uint16_t g = d878uv_mod_gain_get();
+	mod_gain[0] = (uint8_t)(g >> 8);
+	mod_gain[1] = (uint8_t)g;
+	*fields = tx_fields;
+	return sizeof(tx_fields) / sizeof(tx_fields[0]);
+}
+
 static const sct_dmr_port_t port = {
 	.send = port_send,
 	.call_option = { 0x01, 0x40, 0x42, 0x4F, 0x08 },
 	.report_field = 0xFF,
 	.rx_ready = D878UV_CR_READY,
 	.rx_settle_ms = 14,
+	.burst_edges = d878uv_burst_edges,
+	.tx_fields = port_tx_fields,
 	.start_fields = start_fields,
 	.start_count = sizeof(start_fields) / sizeof(start_fields[0]),
 	.ready = port_ready,

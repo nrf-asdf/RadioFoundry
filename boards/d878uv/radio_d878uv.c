@@ -16,6 +16,7 @@
 #include "volume.h"
 #include "carrier.h"
 #include "txguard.h"
+#include "../anytone_family/pa_gate.h"
 
 // ---- the 3-wire bus
 
@@ -77,6 +78,8 @@ static at1846s_t rf;
 static bool rf_ok;
 static radio_mode_t mode;
 static uint32_t rx_hz;		// the receive frequency rx() last tuned (tx_off returns to it)
+static uint32_t tx_hz;		// the frequency of the last key-up
+static int16_t tx_trim_10hz;	// the bench's transmit frequency offset, 10 Hz units (chip 10 reg 1)
 static bool uhf;
 static at1846s_tone_t rx_tone_type;
 static uint16_t last_flags;	// reg 0x1C as the last status read it (diag)
@@ -102,6 +105,10 @@ static bool rf_gpio_apply(void)
 static const at1846s_spur_cfg_t spur = { .step_hz = 6500000u, .step_r05 = AT1846S_R05_26M };
 
 static void burst_init(void);
+#if CONFIG_DMR && D878UV_TX_BENCH
+static void burst_arm(uint16_t dac_word);
+#endif
+static void burst_disarm(void);
 
 static void init(void)
 {
@@ -205,13 +212,41 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 		return false;
 	}
 	keyed_ms = hal_millis();
+	tx_hz = hz;
 	if (D878UV_TX_DRY) {
 		keyed = true;	// dry: keyed with nothing on (txguard.h)
 		return true;
 	}
 #if D878UV_TX_BENCH
-	if (mode != RADIO_MODE_FM) {
-		return false;	// DMR transmit: the transmit plan's Task 6
+	if (mode == RADIO_MODE_DMR) {
+#if CONFIG_DMR
+		// DMR (the transmit plan's Task 6): only with the baseband booted (PD0 reads low without it, so its level
+		// can't tell, measured); the RF chip keyed for the whole transmission, the antenna path on, the PA per burst
+		if (d878uv_modem_booting() || d878uv_modem_boot_result() != 0u) {
+			tx_refused++;
+			return false;
+		}
+		uint32_t thz = (uint32_t)((int32_t)hz + 10 * (int32_t)tx_trim_10hz);
+		if (!at1846s_set_freq(&rf, thz, thz) || !at1846s_set_state(&rf, AT1846S_STATE_DMR_TX)) {
+			board_rf_safe();
+			tx_refused++;
+			return false;
+		}
+#ifndef D878UV_TX_RF_ONLY
+		mcu_pin_out(PIN_RF_SAFE_PE6, false, false);	// the gate's
+		mcu_pin_out(PIN_RF_SAFE_PC4, true, false);
+		pa_dac(true, 0);
+		burst_arm(bench_dac);
+#endif
+		uint16_t dctl = 0;
+		tx_last_on = at1846s_read(&rf, 0, 0x30, &dctl) && (dctl & (1u << 6)) != 0;
+		tx_keys++;
+		tx_last_ms = keyed_ms;
+		keyed = true;
+		return true;
+#else
+		return false;
+#endif
 	}
 	// An FM carrier (the transmit plan's Task 3): the RF chip into transmit, then the antenna path (PC4) and the
 	// transmitter (PE6), then the PA's level last
@@ -240,6 +275,7 @@ static void tx_off(void)
 		tx_last_len_ms = hal_millis() - keyed_ms;
 	}
 	keyed = false;
+	burst_disarm();		// the gate's guard first
 #if D878UV_TX_BENCH
 	pa_dac(false, 0);	// the PA's level off first
 #endif
@@ -253,11 +289,63 @@ static void tx_off(void)
 	}
 }
 
-// The baseband's burst line, PD0 (hardware-anytone.md 4.3): its edges counted on EXTI 0, both edges, for the modem's
-// burst_edges and the diagnostics; the PA gate (boards/anytone_family/pa_gate.h) acts on them in a later task
-#define BURST_LINE	(1u << 0)
+// The baseband's burst line, PD0 (hardware-anytone.md 4.3, measured: one burst a 60 ms on one slot), and the PA gate on
+// it (boards/anytone_family/pa_gate.h): in a DMR transmission the RF chip stays keyed and PE6 and PA4's DAC follow the
+// bursts, late by the gate's delays, through EXTI 0 and TIMER1 as a one-shot in microseconds
+#define BURST_LINE		(1u << 0)
+#define BURST_TIM_N		2u			// the STM32 naming's TIM2: the GD32's TIMER1
+#define BURST_TIMER		MCU_TIM(BURST_TIM_N)
+#define BURST_IRQ_PRIORITY	3			// above the RTOS's syscall level: the handlers make no RTOS calls
+static volatile bool burst_keyed;	// a DMR transmission is keyed: the handlers turn the PA on only while it is
+static volatile uint16_t burst_dac;
 static volatile uint32_t burst_edges;
-static volatile bool burst_level;
+static bool burst_level;
+static pa_phase_t burst_phase;
+
+static void burst_timer_stop(void)
+{
+	MCU_TIM_CR1(BURST_TIMER) &= ~MCU_TIM_CR1_CEN;
+	MCU_TIM_SR(BURST_TIMER) = 0;
+}
+
+static void burst_timer_start(uint16_t us)
+{
+	MCU_TIM_CR1(BURST_TIMER) &= ~MCU_TIM_CR1_CEN;
+	MCU_TIM_ARR(BURST_TIMER) = us - 1u;
+	MCU_TIM_EGR(BURST_TIMER) = MCU_TIM_EGR_UG;
+	MCU_TIM_SR(BURST_TIMER) = 0;
+	MCU_TIM_CR1(BURST_TIMER) |= MCU_TIM_CR1_CEN;
+}
+
+static void burst_apply(pa_gate_t a)
+{
+	switch (a) {
+	case PA_GATE_ON:
+		mcu_dac0_put(burst_dac);
+		mcu_pin_write(PIN_RF_SAFE_PE6, true);
+		break;
+	case PA_GATE_DOWN:
+		mcu_dac0_put(0);
+		break;
+	case PA_GATE_OFF:
+		burst_timer_stop();
+		mcu_dac0_put(0);
+		mcu_pin_write(PIN_RF_SAFE_PE6, false);
+		break;
+	case PA_GATE_NONE:
+		break;
+	}
+}
+
+static void burst_step(pa_step_t st)
+{
+	if (st.timer_us != 0) {
+		burst_timer_start(st.timer_us);
+	} else if (st.act != PA_GATE_OFF) {
+		burst_timer_stop();
+	}
+	burst_apply(st.act);
+}
 
 void MCU_EXTI0_HANDLER(void)
 {
@@ -267,6 +355,17 @@ void MCU_EXTI0_HANDLER(void)
 		burst_level = burst;
 		burst_edges++;
 	}
+	pa_step_t st = pa_gate_edge(&burst_phase, burst_keyed, burst);
+	if (st.act == PA_GATE_NONE && st.timer_us == 0) {
+		return;
+	}
+	burst_step(st);
+}
+
+void MCU_TIM2_HANDLER(void)
+{
+	MCU_TIM_SR(BURST_TIMER) = 0;
+	burst_step(pa_gate_timer(&burst_phase, burst_keyed));
 }
 
 static void burst_init(void)
@@ -276,9 +375,39 @@ static void burst_init(void)
 	mcu_exti_route(GPIOD, 0);
 	mcu_exti_both_edges(BURST_LINE);
 	mcu_exti_clear(BURST_LINE);
-	NVIC_SetPriority(MCU_EXTI0_IRQn, 3);	// above the RTOS's syscall level: the handler makes no RTOS calls
+	NVIC_SetPriority(MCU_EXTI0_IRQn, BURST_IRQ_PRIORITY);
 	NVIC_EnableIRQ(MCU_EXTI0_IRQn);
-	mcu_exti_enable(BURST_LINE);
+	mcu_exti_enable(BURST_LINE);	// counted always; the PA follows only while burst_keyed
+
+	mcu_tim_clock_on(BURST_TIM_N);
+	MCU_TIM_CR1(BURST_TIMER) = MCU_TIM_CR1_URS | MCU_TIM_CR1_OPM;
+	MCU_TIM_PSC(BURST_TIMER) = SystemCoreClock / 1000000u - 1u;	// 1 us ticks
+	MCU_TIM_ARR(BURST_TIMER) = PA_TAIL_US - 1u;
+	MCU_TIM_EGR(BURST_TIMER) = MCU_TIM_EGR_UG;
+	MCU_TIM_SR(BURST_TIMER) = 0;
+	MCU_TIM_DIER(BURST_TIMER) = MCU_TIM_DIER_UIE;
+	NVIC_SetPriority(MCU_TIM2_IRQn, BURST_IRQ_PRIORITY);
+	NVIC_EnableIRQ(MCU_TIM2_IRQn);
+}
+
+#if CONFIG_DMR && D878UV_TX_BENCH
+static void burst_arm(uint16_t dac_word)
+{
+	burst_dac = dac_word;
+	__disable_irq();
+	burst_phase = PA_IDLE;
+	burst_level = mcu_pin_read(PIN_DMR_TX_BURST);
+	burst_keyed = true;
+	__enable_irq();
+}
+#endif
+
+// The guard first, so a handler that runs before the line is off can only switch off
+static void burst_disarm(void)
+{
+	burst_keyed = false;
+	__DSB();
+	burst_apply(PA_GATE_OFF);
 }
 
 void d878uv_tx_log(uint32_t *keys, uint32_t *refused, uint32_t *last_ms, uint32_t *len_ms, bool *chip_on)
@@ -292,7 +421,15 @@ void d878uv_tx_log(uint32_t *keys, uint32_t *refused, uint32_t *last_ms, uint32_
 
 uint32_t d878uv_burst_edges(void)
 {
-	return burst_edges;
+	__disable_irq();	// the three from the same moment
+	uint32_t n = pa_gate_edges_done(burst_edges, burst_phase, burst_level);
+	__enable_irq();
+	return n;
+}
+
+bool d878uv_tx_uhf(void)
+{
+	return tx_hz >= 300000000u;
 }
 
 bool d878uv_burst_level(void)
@@ -571,6 +708,22 @@ bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, boo
 			bench_dac = txg_bench_dac(*val);
 		}
 		*val = bench_dac;
+		return true;
+	}
+	// Chip 10, the DMR transmit search (transmit plan Task 6, rule B): reg 0 the modulator gain word for the next keys
+	// (0 = the band's default), reg 1 the transmit frequency's offset in units of 10 Hz (signed 16 bits)
+	if (chip == 10 && reg <= 1u) {
+		if (reg == 0u) {
+			if (write) {
+				d878uv_mod_gain_set(*val);
+			}
+			*val = d878uv_mod_gain_get();
+		} else {
+			if (write) {
+				tx_trim_10hz = (int16_t)*val;
+			}
+			*val = (uint16_t)tx_trim_10hz;
+		}
 		return true;
 	}
 #endif
