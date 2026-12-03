@@ -889,7 +889,7 @@ manufacturer's CPS.
 | EXIT | Back | Back |
 | Up, Down | Navigate | Navigate |
 | PF1 | Monitor | Monitor |
-| PF2 | Power level | Power level |
+| PF2 (the bottom key below PTT) | Dual watch: the other channel | Dual watch on / off |
 | PF3 | VFO / channel | Copy to VFO |
 | 0-9, *, # | Digits, text | |
 
