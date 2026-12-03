@@ -32,6 +32,7 @@ uint16_t d878uv_rf_flags(void);	// its reg 0x1C as the last status read it
 void d878uv_tx_log(uint32_t *keys, uint32_t *refused, uint32_t *last_ms, uint32_t *len_ms, bool *chip_on);
 uint16_t d878uv_tx_last_drive(void);	// the last key-up's PA drive, 0 before one
 uint32_t d878uv_burst_edges(void);
+uint32_t d878uv_tx_stalled(void);	// DMR transmissions the burst watch ended (txguard.h)
 bool d878uv_tx_uhf(void);
 void d878uv_mod_gain_set(uint16_t g);	// the DMR modulator gain for the next keys, 0 = the band's default
 uint16_t d878uv_mod_gain_get(void);	// the frequency being transmitted is UHF (the modem's transmit fields)	// the baseband's burst line (PD0): edges seen, never reset

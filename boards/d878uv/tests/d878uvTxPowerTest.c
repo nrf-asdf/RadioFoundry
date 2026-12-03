@@ -44,6 +44,17 @@ int main(void)
 	CHECK(cal878_dac(&c, 174999999u, 0) == (uint16_t)(c.vhf[0][38] << 4));
 	CHECK(cal878_dac(&c, 175000000u, 0) == 0);
 	CHECK(cal878_dac(&c, 135999999u, 0) == 0);
+	// A table entry whose levels are out of order (a flipped byte: the block is read without ECC) refuses every level
+	// there, and only there
+	c.uhf[0][46] = 0xFF;
+	for (uint8_t l = 0; l < CAL878_LEVELS; l++) {
+		CHECK(cal878_dac(&c, 446000000u, l) == 0);
+	}
+	CHECK(cal878_dac(&c, 447000000u, 0) == (uint16_t)(c.uhf[0][47] << 4));
+	c.uhf[0][46] = c.uhf[1][46];				// equal levels are in order
+	CHECK(cal878_dac(&c, 446000000u, 0) == (uint16_t)(c.uhf[1][46] << 4));
+	c.vhf[3][9] = 0;
+	CHECK(cal878_dac(&c, 145500000u, 2) == 0);
 	// Out of band, an unknown level, an invalid block, no block: 0
 	CHECK(cal878_dac(&c, 300000000u, 0) == 0);
 	CHECK(cal878_dac(&c, 446000000u, 4) == 0);

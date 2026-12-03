@@ -27,6 +27,8 @@ typedef struct {
 } cal878_t;
 
 #define CAL878_FREQ_CORR_MAX	5000	// Hz: beyond this (12 ppm at 433 MHz) a value isn't taken as a correction
+#define CAL878_PPB_MAX		15000	// and beyond 15 ppm: a crystal that far off is broken, and with the user's trim
+					// (REF_TRIM_MAX_PPB) the sum stays inside ref_trim_tune_hz's 32 bits at 480 MHz
 
 // 8 BCD digits, most significant first, in 10 Hz units; 0 if a digit isn't decimal
 static inline uint32_t cal878_bcd_hz(const uint8_t *b)
@@ -73,17 +75,34 @@ static inline uint16_t cal878_dac(const cal878_t *c, uint32_t hz, uint8_t level)
 	if (c == NULL || !c->valid || level >= CAL878_LEVELS) {
 		return 0;
 	}
+	const uint8_t *t[CAL878_LEVELS];
+	unsigned i;
 	if (hz >= 400000000u && hz < 400000000u + CAL878_UHF_LEN * 1000000u) {
-		return (uint16_t)(c->uhf[level][(hz - 400000000u) / 1000000u] << 4);
+		i = (hz - 400000000u) / 1000000u;
+		for (unsigned l = 0; l < CAL878_LEVELS; l++) {
+			t[l] = c->uhf[l];
+		}
+	} else if (hz >= 136000000u && hz < 136000000u + CAL878_VHF_LEN * 1000000u) {
+		i = (hz - 136000000u) / 1000000u;
+		for (unsigned l = 0; l < CAL878_LEVELS; l++) {
+			t[l] = c->vhf[l];
+		}
+	} else {
+		return 0;
 	}
-	if (hz >= 136000000u && hz < 136000000u + CAL878_VHF_LEN * 1000000u) {
-		return (uint16_t)(c->vhf[level][(hz - 136000000u) / 1000000u] << 4);
+	// The levels must rise (or stay) at this entry: the block is read without ECC, so a flipped byte would otherwise
+	// key at a wrong drive (0xFF << 4 at Low). Out of order: no level here
+	for (unsigned l = 1; l < CAL878_LEVELS; l++) {
+		if (t[l][i] < t[l - 1u][i]) {
+			return 0;
+		}
 	}
-	return 0;
+	return (uint16_t)(t[level][i] << 4);
 }
 
 // One band's correction as a reference trim, ppb (core/radio/ref_trim.h): its value (Hz high at its first point, -)
-// over that point's frequency. 0 when the value is 0, past CAL878_FREQ_CORR_MAX, or the point unreadable
+// over that point's frequency. 0 when the value is 0, past CAL878_FREQ_CORR_MAX or CAL878_PPB_MAX, or the point
+// unreadable
 static inline int32_t cal878_band_ppb(int32_t corr_hz, uint32_t point_hz)
 {
 	if (corr_hz == 0 || corr_hz > CAL878_FREQ_CORR_MAX || corr_hz < -CAL878_FREQ_CORR_MAX || point_hz == 0u) {
@@ -91,7 +110,8 @@ static inline int32_t cal878_band_ppb(int32_t corr_hz, uint32_t point_hz)
 	}
 	int64_t n = -(int64_t)corr_hz * 1000000000;
 	int64_t half = (int64_t)(point_hz / 2u);
-	return (int32_t)((n + (n < 0 ? -half : half)) / (int64_t)point_hz);
+	int64_t ppb = (n + (n < 0 ? -half : half)) / (int64_t)point_hz;
+	return ppb > CAL878_PPB_MAX || ppb < -CAL878_PPB_MAX ? 0 : (int32_t)ppb;
 }
 
 // The reference trim, ppb, the calibration gives for tuning hz, receive or transmit: programmed at
@@ -106,8 +126,10 @@ static inline int32_t cal878_ref_ppb(const cal878_t *c, uint32_t hz)
 	if (c == NULL || !c->valid) {
 		return 0;
 	}
-	int32_t uhf = cal878_band_ppb(c->uhf_freq_corr, c->uhf_hz[0]);
-	int32_t vhf = cal878_band_ppb(c->vhf_freq_corr, c->vhf_hz[0]);
+	// Each band's point inside its band, or that band gives nothing (a garbled point would scale the value wildly)
+	uint32_t up = c->uhf_hz[0], vp = c->vhf_hz[0];
+	int32_t uhf = up >= 400000000u && up < 520000000u ? cal878_band_ppb(c->uhf_freq_corr, up) : 0;
+	int32_t vhf = vp >= 136000000u && vp < 175000000u ? cal878_band_ppb(c->vhf_freq_corr, vp) : 0;
 	bool is_vhf = hz < 300000000u;
 	int32_t own = is_vhf ? vhf : uhf, other = is_vhf ? uhf : vhf;
 	return own != 0 ? own : other;

@@ -98,6 +98,23 @@ static void test_freq_corr(void)
 	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
 	c.uhf_hz[0] = 0;
 	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
+	// A point outside its band (a garbled BCD point) gives no correction: 10 Hz would make 1350 Hz about 1.3e11 ppb
+	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
+	c.vhf_freq_corr = 0;
+	c.uhf_hz[0] = 10u;
+	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
+	c.uhf_hz[0] = 155125000u;				// a VHF point in the UHF slot
+	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
+	c.uhf_hz[0] = 400255000u;				// the band's low point: in
+	CHECK(cal878_ref_ppb(&c, 432775000u) != 0);
+	c.vhf_freq_corr = 450;
+	c.vhf_hz[0] = 440125000u;				// a UHF point in the VHF slot
+	CHECK(cal878_ref_ppb(&c, 146500000u) == cal878_ref_ppb(&c, 432775000u));	// VHF falls back to UHF's
+	// Past CAL878_PPB_MAX (a crystal that far off is broken, and the sum with the user's trim must stay in 32 bits at
+	// 480 MHz): no correction
+	CHECK(cal878_band_ppb(5000, 136255000u) == 0);		// 36.7 ppm
+	CHECK(cal878_band_ppb(-2000, 136255000u) == 14678);	// 14.7 ppm: in
+	CHECK(cal878_band_ppb(5000, 400255000u) == -12492);	// 12.5 ppm: in
 }
 
 static void test_short(void)

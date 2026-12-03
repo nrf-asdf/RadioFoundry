@@ -201,8 +201,16 @@ static void init(void)
 
 static void vol_apply(void);
 
+// Keyed: tx() succeeded and tx_off() hasn't run. A mode change, a retune or a second key-up while keyed turns the
+// transmitter off first (the core does so itself; this keeps the PA lines from outliving a key-up whatever it asks)
+static bool keyed;
+static void tx_off(void);
+
 static void set_mode(radio_mode_t m)
 {
+	if (keyed) {
+		tx_off();
+	}
 	mode = m;
 	if (rf_ok) {
 		(void)at1846s_set_mode(&rf, m == RADIO_MODE_DMR ? AT1846S_MODE_DMR : AT1846S_MODE_FM);
@@ -230,6 +238,9 @@ static void tune_set(uint32_t duty);
 
 static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 {
+	if (keyed) {
+		tx_off();
+	}
 	if (!rf_ok) {
 		return false;
 	}
@@ -251,13 +262,17 @@ static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 // Transmit, during the bring-up (the transmit plan): only in a bench build, in a band marked for transmit, and for at
 // most the bench limit (txguard.h): the status poll ends a key-up at the limit. The RF path itself comes in the plan's
 // later tasks; until then a permitted key-up still refuses
-static bool keyed;
 static uint32_t keyed_ms;
 // The bench's key-up log (diag): key-ups that keyed the RF chip, refused ones, and the last one's start, length and
 // whether the chip read back in transmit
 static uint32_t tx_keys, tx_refused, tx_last_ms, tx_last_len_ms;
 static bool tx_last_on;
 static uint16_t tx_last_drive;	// the last key-up's PA drive (PA4's DAC word)
+#if CONFIG_DMR && D878UV_TX
+static bool tx_dmr;			// the key-up is a DMR transmission (the burst watch runs)
+static txg_burst_watch_t burst_watch;
+static uint32_t tx_stalled;		// DMR transmissions ended by the burst watch (diag)
+#endif
 
 #if D878UV_TX_BENCH
 // The bench's PA level: PA4's DAC word, set through the debug link (chip 9) and capped (txguard.h); 0 until set
@@ -291,7 +306,10 @@ static void pa_dac(bool on, uint16_t v)
 static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_tone)
 {
 	(void)bw;
-	(void)tx_tone;
+	(void)tx_tone;		// CTCSS and DCS on transmit: not written yet (board.toml, 23-radios.md)
+	if (keyed) {
+		tx_off();	// a key-up over a key-up: its receive words (fm_rx_*) would be read in transmit otherwise
+	}
 	if (!rf_ok || !txg_may_key(D878UV_TX, board_in_band(hz, true), board_in_band(hz, false))) {
 		return false;
 	}
@@ -336,6 +354,8 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 		mcu_pin_out(PIN_RF_SAFE_PC4, true, false);
 		pa_dac(true, 0);
 		burst_arm(drive);
+		txg_watch_start(&burst_watch, d878uv_burst_edges(), keyed_ms);
+		tx_dmr = true;
 		tx_last_drive = drive;
 		uint16_t dctl = 0;
 		tx_last_on = at1846s_read(&rf, 0, 0x30, &dctl) && (dctl & (1u << 6)) != 0;
@@ -390,6 +410,9 @@ static void tx_off(void)
 		tx_last_len_ms = hal_millis() - keyed_ms;
 	}
 	keyed = false;
+#if CONFIG_DMR && D878UV_TX
+	tx_dmr = false;
+#endif
 	burst_disarm();		// the gate's guard first
 #if D878UV_TX
 	pa_dac(false, 0);	// the PA's level off first
@@ -552,6 +575,15 @@ void d878uv_tx_log(uint32_t *keys, uint32_t *refused, uint32_t *last_ms, uint32_
 	*chip_on = tx_last_on;
 }
 
+uint32_t d878uv_tx_stalled(void)
+{
+#if CONFIG_DMR && D878UV_TX
+	return tx_stalled;
+#else
+	return 0;
+#endif
+}
+
 uint16_t d878uv_tx_last_drive(void)
 {
 	return tx_last_drive;
@@ -583,6 +615,12 @@ static void status(radio_status_t *st)
 {
 	uint8_t rssi, noise;
 	uint16_t flags;
+#if CONFIG_DMR && D878UV_TX
+	if (keyed && tx_dmr && txg_watch_stalled(&burst_watch, d878uv_burst_edges(), hal_millis())) {
+		tx_stalled++;
+		tx_off();	// the baseband stopped bursting: the PA gate could hold the PA up (txguard.h)
+	}
+#endif
 #if D878UV_TX_BENCH
 	if (keyed && txg_expired(keyed_ms, hal_millis(), TXG_BENCH_LIMIT_MS)) {
 		tx_off();	// the bench limit, whatever the core asks (txguard.h); a normal build has the core's time-out
@@ -823,6 +861,11 @@ static void dac4_set(uint32_t v)
 
 bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, bool write)
 {
+	// No register writes while transmitting outside a bench build: an RF chip write could retune or rekey the carrier
+	// past the band check, a baseband or codec write overdrive the modulation (reads stay open)
+	if (write && keyed && !D878UV_TX_BENCH) {
+		return false;
+	}
 #if D878UV_BENCH_TXPATH
 	if (chip == 4) {
 		if (write) {

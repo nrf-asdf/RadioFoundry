@@ -62,6 +62,31 @@ static inline bool txg_expired(uint32_t keyed_ms, uint32_t now_ms, uint32_t limi
 	return now_ms - keyed_ms >= limit_ms;
 }
 
+// The burst watch: a DMR transmission ends when the baseband's burst line (PD0) stops changing, as when the baseband
+// crashes with the line high and the PA gate would hold the PA up until PTT is released. A burst every 60 ms when
+// working (bring-up session 51); the first comes after the baseband's call set-up, so the wait counts from the key-up
+#define TXG_BURST_STALL_MS	1000u
+typedef struct {
+	uint32_t edges;		// the burst line's edge count when last seen to change
+	uint32_t ms;		// and when
+} txg_burst_watch_t;
+
+static inline void txg_watch_start(txg_burst_watch_t *w, uint32_t edges, uint32_t now_ms)
+{
+	w->edges = edges;
+	w->ms = now_ms;
+}
+
+// True once no edge came for TXG_BURST_STALL_MS
+static inline bool txg_watch_stalled(txg_burst_watch_t *w, uint32_t edges, uint32_t now_ms)
+{
+	if (edges != w->edges) {
+		txg_watch_start(w, edges, now_ms);
+		return false;
+	}
+	return txg_expired(w->ms, now_ms, TXG_BURST_STALL_MS);
+}
+
 // Whether a key-up may go on: a build with transmit on, a band whose .tx is set, the frequency inside it
 static inline bool txg_may_key(bool tx_on, bool band_tx, bool in_band)
 {

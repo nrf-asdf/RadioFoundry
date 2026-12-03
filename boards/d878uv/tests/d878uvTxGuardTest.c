@@ -40,6 +40,20 @@ int main(void)
 	CHECK(txg_key_drive(false, 0, 0, false) == 0);		// no calibration: the key is refused
 	CHECK(txg_key_drive(true, 0, 1424, false) == 960);	// a bench build: capped as before
 	CHECK(txg_key_drive(true, 512, 1424, true) == 512);	// and its override
+	// The burst watch (a DMR transmission whose baseband stopped bursting: the burst line stuck, the PA held up by the
+	// gate): stalled once no new edge came for TXG_BURST_STALL_MS, counted from the key-up until the first edge
+	CHECK(TXG_BURST_STALL_MS == 1000u);
+	txg_burst_watch_t w;
+	txg_watch_start(&w, 77, 5000);				// keyed at 5.000 s, 77 edges before
+	CHECK(!txg_watch_stalled(&w, 77, 5999));		// the baseband's start-up: no edge yet
+	CHECK(txg_watch_stalled(&w, 77, 6000));		// none for 1 s: stalled
+	txg_watch_start(&w, 77, 5000);
+	CHECK(!txg_watch_stalled(&w, 78, 5900));		// an edge: the watch moves on
+	CHECK(!txg_watch_stalled(&w, 78, 6899));
+	CHECK(txg_watch_stalled(&w, 78, 6900));		// then none for 1 s
+	txg_watch_start(&w, 0xFFFFFFFFu, 0xFFFFFF00u);	// across both counters' wrap
+	CHECK(!txg_watch_stalled(&w, 0, 0x00000200u));
+	CHECK(txg_watch_stalled(&w, 0, 0x00000200u + 1000u));
 	if (failures) {
 		printf("d878uvTxGuardTest: %d failures\n", failures);
 		return 1;

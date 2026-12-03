@@ -128,6 +128,8 @@ bool d878uv_diag_line(uint8_t i, char *buf, uint8_t len)
 		put_u(&o, d878uv_burst_edges());
 		put(&o, " level ");
 		put_u(&o, d878uv_burst_level());
+		put(&o, " stalled ");
+		put_u(&o, d878uv_tx_stalled());
 	} else if (i == 5) {
 		uint32_t k, r, at, dur;
 		bool on;

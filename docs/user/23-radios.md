@@ -17,7 +17,7 @@ and what has been checked on it.
 | [TYT MD-UV380](#tyt-md-uv380) | TYT MD-UV390, Retevis RT3S, TYT MD-UV390 Plus 10 W | Built on the UV380 family code, with the MD-UV380's keys, display, power tables and GPS. Run on radios by community testers. |
 | [TYT MD-9600](#tyt-md-9600) | Retevis RT90 | One image serves every board revision. On a V1-V3 radio, FM and DMR on both bands, DMR voice and data, text messages, roaming, scan, dual watch, APRS, the hotspot, each split duplex half and the USB network services work on air, with every power level checked on a wattmeter on both bands. V4A/V5 boards are detected; on older boards the radio asks for the revision once. Open: V4 boards have not run on a radio, one V4A/V5 report has DMR transmit dropping out (#750), and SFR loses inbound voice frames. |
 | [AnyTone AT-D578UV](#anytone-at-d578uv) | AnyTone AT-D578UV PRO, AnyTone AT-D578UV PLUS | FM, DMR voice, text messages and positions, dual watch, GPS and the flash stub work on the GD32F303 radios. Open: air band AM on a radio with the KTMicro receiver. The AT32 radios take the d578uva beta build. |
-| [AnyTone AT-D878UVII Plus](#anytone-at-d878uvii-plus) |  | Bring-up on one radio (docs/testing/d878uv-bringup.md): FM and DMR receive and transmit with voice, the volume knob, the display, keys, storage and updates through the flash stub work. Transmit power and frequency come from the factory calibration; power not yet measured in watts, FM deviation and transmit tones not measured. |
+| [AnyTone AT-D878UVII Plus](#anytone-at-d878uvii-plus) |  | Bring-up on one radio (docs/testing/d878uv-bringup.md): FM and DMR receive and transmit with voice, the volume knob, the display, keys, storage and updates through the flash stub work. Transmit power and frequency come from the factory calibration; power not yet measured in watts, FM deviation not measured, no CTCSS or DCS on transmit yet. |
 | [Retevis RT10](#retevis-rt10) |  | Boots from the boot ROM with the host link, stub entry, the watchdog and the crash log. FM receive with CTCSS/DCS decode, FM transmit, DMR transmit and receive with the radio's own codec, P25 (conventional, and trunked transmit) and NXDN at 4800 bit/s on stored channels, and APRS transmit work on the radio. |
 <!-- end generated -->
 
@@ -853,7 +853,8 @@ An AT32 radio can still get its original firmware back: `rfoundry restore-stock 
 In bring-up on one radio. FM and DMR receive and transmit on both bands. Transmit power follows the factory
 calibration's four levels (Low, Mid, High, Turbo); they have been checked against each other on a receiver, not yet in
 watts. The frequency follows the factory calibration's correction, and Settings > Advanced > Freq trim adjusts it.
-FM deviation and transmit tones (CTCSS, DCS) are not measured yet. The pin map and every check made on the radio are in
+FM deviation is not measured yet, and FM transmit sends no CTCSS or DCS tone yet: a repeater that needs one won't
+open. The pin map and every check made on the radio are in
 the [bring-up record](../testing/d878uv-bringup.md).
 
 ### Installing on the AT-D878UVII Plus
