@@ -23,7 +23,7 @@ typedef struct {
 	uint8_t uhf[CAL878_LEVELS][CAL878_UHF_LEN];
 	uint8_t vhf[CAL878_LEVELS][CAL878_VHF_LEN];
 	uint32_t uhf_hz[3], vhf_hz[3];	// the band points at 0x140 and 0x180 (I: edges and mid-band)
-	int16_t uhf_freq_corr, vhf_freq_corr;	// the transmit frequency correction, Hz, at 0x099 and 0x0D9
+	int16_t uhf_freq_corr, vhf_freq_corr;	// the reference frequency correction, Hz, at 0x099 and 0x0D9
 } cal878_t;
 
 #define CAL878_FREQ_CORR_MAX	5000	// Hz: beyond this (12 ppm at 433 MHz) a value isn't taken as a correction
@@ -82,12 +82,13 @@ static inline uint16_t cal878_dac(const cal878_t *c, uint32_t hz, uint8_t level)
 	return 0;
 }
 
-// The frequency to tune for a transmission on hz: hz less its band's correction. The value at 0x099 (0x0546 = 1350 on
-// the bring-up radio) is the transmitter's error in Hz: subtracted, the carrier measured where the stock firmware puts
-// it (bring-up session 58, a HackRF against an FT-7900). Signed (inferred: a radio that runs low); fixed Hz across the
-// band (inferred: only 432.775 MHz measured). hz unchanged without a valid block, outside both bands, or past
+// The frequency to tune the RF chip to for hz, receive or transmit: hz less its band's correction. The value at 0x099
+// (0x0546 = 1350 on the bring-up radio) is the reference's error in Hz: subtracted, the carrier measured where the stock
+// firmware puts it (bring-up session 58, a HackRF against an FT-7900), FM and DMR alike. The synthesizer tunes receive
+// from the same reference, so receive takes it too. Signed (inferred: a radio that runs low); fixed Hz across the band
+// (inferred: only 432.775 MHz measured). hz unchanged without a valid block, outside both bands, or past
 // CAL878_FREQ_CORR_MAX
-static inline uint32_t cal878_tx_hz(const cal878_t *c, uint32_t hz)
+static inline uint32_t cal878_tune_hz(const cal878_t *c, uint32_t hz)
 {
 	if (c == NULL || !c->valid) {
 		return hz;

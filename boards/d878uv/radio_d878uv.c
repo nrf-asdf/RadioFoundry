@@ -127,11 +127,11 @@ static bool fm_tx_regs;			// an FM key changed the AT1846S's voice source and ga
 static uint16_t fm_rx_3a, fm_rx_44, fm_rx_41;	// their receive values, put back by tx_off
 static int16_t tx_trim_10hz = D878UV_TX_TRIM_10HZ;	// the bench's transmit frequency offset, 10 Hz units (chip 10 reg 1)
 
-// The frequency the RF chip tunes for a key-up on hz: the calibration's correction (cal878_tx_hz), then the bench's
+// The frequency the RF chip tunes for a key-up on hz: the calibration's correction (cal878_tune_hz), then the bench's
 // trim on top for experiments (0 unless set over the debug link)
 static uint32_t tx_tune_hz(uint32_t hz)
 {
-	return (uint32_t)((int32_t)cal878_tx_hz(d878uv_cal(), hz) + 10 * (int32_t)tx_trim_10hz);
+	return (uint32_t)((int32_t)cal878_tune_hz(d878uv_cal(), hz) + 10 * (int32_t)tx_trim_10hz);
 }
 #endif
 static bool uhf;
@@ -216,7 +216,8 @@ static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 	bool ok = at1846s_set_bandwidth(&rf, bw == RADIO_BW_25K ? AT1846S_BW_25K : AT1846S_BW_12K5) &&
 		  at1846s_set_mode(&rf, mode == RADIO_MODE_DMR ? AT1846S_MODE_DMR : AT1846S_MODE_FM) &&
 		  rf_gpio_apply() &&
-		  at1846s_set_freq(&rf, hz, hz) && at1846s_set_rx_tone(&rf, rx_tone_type, value) &&
+		  at1846s_set_freq(&rf, cal878_tune_hz(d878uv_cal(), hz), cal878_tune_hz(d878uv_cal(), hz)) &&
+		  at1846s_set_rx_tone(&rf, rx_tone_type, value) &&
 		  at1846s_set_state(&rf, AT1846S_STATE_RX);
 	tune_set(rxtune_duty(hz));	// the front end's tuning voltage (rxtune.h)
 	vol_apply();
@@ -384,7 +385,8 @@ static void tx_off(void)
 		// Back to receive on the channel as it was tuned: the core doesn't retune after a transmission (the receiver
 		// stayed off after the first keys, measured)
 		(void)at1846s_set_state(&rf, AT1846S_STATE_IDLE);
-		(void)at1846s_set_freq(&rf, rx_hz, rx_hz);
+		uint32_t rhz = cal878_tune_hz(d878uv_cal(), rx_hz);	// corrected as rx() tunes it
+		(void)at1846s_set_freq(&rf, rhz, rhz);
 		(void)at1846s_set_state(&rf, AT1846S_STATE_RX);
 	}
 }
