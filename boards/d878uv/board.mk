@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The RadioFoundry Authors
 # AnyTone AT-D878UVII Plus (handheld): GD32F303VG (1 MB flash, 96 KB SRAM) + SCT3258 DMR baseband + AT1846S RF chip +
 # ST7735S-class 160x128 panel on an 8080 bus + 2 Gbit SPI NAND. Pin map: docs/testing/d878uv-bringup.md section 4.
-# Bring-up: receive only (every band .tx false, board.c)
+# Transmit on both bands (board.c; D878UV_TX=0 builds a receive-only image, txguard.h)
 PLATFORM   := gd32f30x
 MCU        := gd32f303
 # The image starts where the vendor bootloader starts the application (the stock 4.00 .CDI's load address)

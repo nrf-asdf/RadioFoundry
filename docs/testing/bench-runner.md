@@ -31,8 +31,9 @@ python3 tools/rfoundry_debug.py reg 9 0 512         # the PA drive (capped by tx
 python3 tools/rfoundry_debug.py reg 7 0 1           # start the runner
 ```
 
-`D878UV_TX_BENCH` lets the radio transmit at all (3 s per key at most, `txguard.h`). A run that only listens can leave
-it out. Afterwards restart the radio and put the time-out back: `radio set tot_s 180`, `reg 9 0 0`.
+Normal builds transmit. `D878UV_TX_BENCH` adds the bench's limits and tools (`txguard.h`): every key ends after 3 s,
+the PA drive is capped at the calibration's Low unless `D878UV_TX_FULL_POWER=1`, and the debug link sets the drive
+(chip 9) and a transmit frequency offset (chip 10). Afterwards restart the radio and put the time-out back: `radio set tot_s 180`, `reg 9 0 0`.
 
 ### The operator's side
 

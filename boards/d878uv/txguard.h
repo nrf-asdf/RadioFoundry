@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
-// AT-D878UVII Plus transmit guard, for the bring-up (the transmit plan's Task 2): transmit only in a bench build
-// (D878UV_TX_BENCH=1) until the transmit path is proven, only in a band the board marks for transmit, and never longer
-// than the bench limit, whatever the core asks: the radio task ends the key-up at the limit. Pure: radio_d878uv.c
-// applies it, d878uvTxGuardTest checks it
+// AT-D878UVII Plus transmit guard: transmit only in a build with transmit on (D878UV_TX, on by default since the
+// transmit plan's Task 8) and only in a band the board marks for transmit. A bench build (D878UV_TX_BENCH=1) adds the
+// bring-up's limits and tools: every key-up ended at the bench limit whatever the core asks, the PA drive capped at
+// Low, the debug link's drive and frequency overrides. Pure: radio_d878uv.c applies it, d878uvTxGuardTest checks it
 #ifndef D878UV_TXGUARD_H
 #define D878UV_TXGUARD_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifndef D878UV_TX
+#define D878UV_TX		1	// 0: a receive-only image
+#endif
 #ifndef D878UV_TX_BENCH
 #define D878UV_TX_BENCH		0
+#endif
+#if D878UV_TX_BENCH && !D878UV_TX
+#error "D878UV_TX_BENCH needs D878UV_TX"
 #endif
 #define TXG_BENCH_LIMIT_MS	3000u
 // A dry bench build (D878UV_TX_DRY=1, with D878UV_TX_BENCH=1): a key-up succeeds but keys nothing, so the baseband runs
@@ -43,16 +49,23 @@ static inline uint16_t txg_drive(uint16_t bench_override, uint16_t cal, bool ful
 	return full ? cal : txg_bench_dac(cal);
 }
 
+// The drive for a key-up in this build: a normal build the calibration's value as is (cal878_dac, the power level
+// chosen in the core), a bench build txg_drive's
+static inline uint16_t txg_key_drive(bool bench, uint16_t bench_override, uint16_t cal, bool full)
+{
+	return bench ? txg_drive(bench_override, cal, full) : cal;
+}
+
 // The key-up made at keyed_ms has run its limit by now_ms (the millisecond counter may wrap between them)
 static inline bool txg_expired(uint32_t keyed_ms, uint32_t now_ms, uint32_t limit_ms)
 {
 	return now_ms - keyed_ms >= limit_ms;
 }
 
-// Whether a key-up may go on: a bench build, a band whose .tx is set, the frequency inside it
-static inline bool txg_may_key(bool bench, bool band_tx, bool in_band)
+// Whether a key-up may go on: a build with transmit on, a band whose .tx is set, the frequency inside it
+static inline bool txg_may_key(bool tx_on, bool band_tx, bool in_band)
 {
-	return bench && band_tx && in_band;
+	return tx_on && band_tx && in_band;
 }
 
 #endif

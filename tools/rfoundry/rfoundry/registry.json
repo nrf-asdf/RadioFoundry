@@ -6611,7 +6611,7 @@
      "d878uv",
      null,
      "bring-up",
-     "Bring-up: receive only, no transmit yet. To go back, write the manufacturer's firmware file through the factory update mode.",
+     "Bring-up on one radio: transmit power is the factory calibration's, not yet checked with a wattmeter. To go back, write the manufacturer's firmware file through the factory update mode.",
      null
     ]
    },

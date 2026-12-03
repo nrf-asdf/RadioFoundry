@@ -142,13 +142,17 @@ static bool ref_trim(int16_t ppb)
 #ifndef D878UV_TX_TRIM_10HZ
 #define D878UV_TX_TRIM_10HZ	0
 #endif
-#if D878UV_TX_BENCH
+#if D878UV_TX
 static bool fm_tx_regs;			// an FM key changed the AT1846S's voice source and gains (rf_fm_tx.h)
 static uint16_t fm_rx_3a, fm_rx_44, fm_rx_41;	// their receive values, put back by tx_off
+#if D878UV_TX_BENCH
 static int16_t tx_trim_10hz = D878UV_TX_TRIM_10HZ;	// the bench's transmit frequency offset, 10 Hz units (chip 10 reg 1)
+#else
+#define tx_trim_10hz	0
+#endif
 
-// The frequency the RF chip tunes for a key-up on hz: the reference trim's (synth_hz), then the bench's trim on top for
-// experiments (0 unless set over the debug link)
+// The frequency the RF chip tunes for a key-up on hz: the reference trim's (synth_hz), then a bench build's trim on top
+// for experiments (0 unless set over the debug link)
 static uint32_t tx_tune_hz(uint32_t hz)
 {
 	return (uint32_t)((int32_t)synth_hz(hz) + 10 * (int32_t)tx_trim_10hz);
@@ -173,7 +177,7 @@ static bool rf_gpio_apply(void)
 static const at1846s_spur_cfg_t spur = { .step_hz = 6500000u, .step_r05 = AT1846S_R05_26M };
 
 static void burst_init(void);
-#if CONFIG_DMR && D878UV_TX_BENCH
+#if CONFIG_DMR && D878UV_TX
 static void burst_arm(uint16_t dac_word);
 #endif
 static void burst_disarm(void);
@@ -264,6 +268,11 @@ void d878uv_bench_dac(uint16_t dac)	// the bench runner's PA drive, under the be
 	bench_dac = txg_bench_dac(dac);
 }
 #endif
+#else
+#define bench_dac	0u
+#endif
+
+#if D878UV_TX
 
 static void pa_dac(bool on, uint16_t v)
 {
@@ -283,12 +292,14 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 {
 	(void)bw;
 	(void)tx_tone;
-	if (!rf_ok || !txg_may_key(D878UV_TX_BENCH, board_in_band(hz, true), board_in_band(hz, false))) {
+	if (!rf_ok || !txg_may_key(D878UV_TX, board_in_band(hz, true), board_in_band(hz, false))) {
 		return false;
 	}
-#if D878UV_TX_BENCH
-	// The PA drive: the calibration's value for the power level at hz (cal878.h), or the bench's override; none, no key
-	uint16_t drive = txg_drive(bench_dac, cal878_dac(d878uv_cal(), hz, power), D878UV_TX_FULL_POWER);
+#if D878UV_TX
+	// The PA drive: the calibration's value for the power level at hz (cal878.h), or a bench build's override and
+	// cap; none, no key
+	uint16_t drive = txg_key_drive(D878UV_TX_BENCH, bench_dac, cal878_dac(d878uv_cal(), hz, power),
+				       D878UV_TX_FULL_POWER);
 	if (drive == 0u) {
 		tx_refused++;
 		return false;
@@ -302,7 +313,7 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 		keyed = true;	// dry: keyed with nothing on (txguard.h)
 		return true;
 	}
-#if D878UV_TX_BENCH
+#if D878UV_TX
 	if (mode == RADIO_MODE_DMR) {
 #if CONFIG_DMR
 		// DMR (the transmit plan's Task 6): only with the baseband booted (PD0 reads low without it, so its level
@@ -380,7 +391,7 @@ static void tx_off(void)
 	}
 	keyed = false;
 	burst_disarm();		// the gate's guard first
-#if D878UV_TX_BENCH
+#if D878UV_TX
 	pa_dac(false, 0);	// the PA's level off first
 #endif
 	board_rf_safe();	// the transmitter's lines off before the RF chip changes state
@@ -392,7 +403,7 @@ static void tx_off(void)
 		bench_rf_unkey();
 	}
 #endif
-#if D878UV_TX_BENCH
+#if D878UV_TX
 	// After the bench's writes: they were read with these in place
 	if (rf_ok && fm_tx_regs) {
 		fm_tx_regs = false;	// FM: the receive words back (the voice source "nothing", the gains)
@@ -512,7 +523,7 @@ static void burst_init(void)
 	NVIC_EnableIRQ(MCU_TIM2_IRQn);
 }
 
-#if CONFIG_DMR && D878UV_TX_BENCH
+#if CONFIG_DMR && D878UV_TX
 static void burst_arm(uint16_t dac_word)
 {
 	burst_dac = dac_word;
@@ -572,9 +583,11 @@ static void status(radio_status_t *st)
 {
 	uint8_t rssi, noise;
 	uint16_t flags;
+#if D878UV_TX_BENCH
 	if (keyed && txg_expired(keyed_ms, hal_millis(), TXG_BENCH_LIMIT_MS)) {
-		tx_off();	// the bench limit, whatever the core asks (txguard.h)
+		tx_off();	// the bench limit, whatever the core asks (txguard.h); a normal build has the core's time-out
 	}
+#endif
 	if (!rf_ok || !at1846s_read_signal(&rf, &rssi, &noise) || !at1846s_read_flags(&rf, &flags)) {
 		st->rssi_dbm = -140;
 		st->noise = 255;

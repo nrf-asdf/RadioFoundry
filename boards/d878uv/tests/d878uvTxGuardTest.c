@@ -13,7 +13,9 @@ int main(void)
 	CHECK(!txg_expired(1000, 3999, 3000));
 	CHECK(txg_expired(1000, 4000, 3000));
 	CHECK(txg_expired(0xFFFFFF00u, 0x00000BB8u, 3000));	// across the millisecond counter's wrap
-	CHECK(!txg_may_key(false, true, true));			// a user image never keys before the release
+	CHECK(D878UV_TX == 1);					// released: every build transmits by default
+	CHECK(D878UV_TX_BENCH == 0);				// the bench's limits and overrides only when asked for
+	CHECK(!txg_may_key(false, true, true));			// a build with transmit off (D878UV_TX=0) never keys
 	CHECK(!txg_may_key(true, false, true));			// the band's .tx false
 	CHECK(!txg_may_key(true, true, false));			// out of band
 	CHECK(txg_may_key(true, true, true));
@@ -32,6 +34,12 @@ int main(void)
 	CHECK(txg_drive(512, 1136, true) == 512);		// the debug link's override wins
 	CHECK(txg_drive(4095, 1136, false) == 960);		// and is capped too
 	CHECK(txg_drive(4095, 1136, true) == 960);		// the override never past the cap, even then
+	// A normal build: the calibration's drive for the level, no bench cap, no override
+	CHECK(txg_key_drive(false, 0, 1424, false) == 1424);	// Turbo as calibrated
+	CHECK(txg_key_drive(false, 512, 1424, false) == 1424);	// a stale bench override has no say
+	CHECK(txg_key_drive(false, 0, 0, false) == 0);		// no calibration: the key is refused
+	CHECK(txg_key_drive(true, 0, 1424, false) == 960);	// a bench build: capped as before
+	CHECK(txg_key_drive(true, 512, 1424, true) == 512);	// and its override
 	if (failures) {
 		printf("d878uvTxGuardTest: %d failures\n", failures);
 		return 1;

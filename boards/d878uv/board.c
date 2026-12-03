@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
-// AnyTone AT-D878UVII Plus: board descriptor, clocks and reset-time pin levels, key map. Bring-up: receive only
+// AnyTone AT-D878UVII Plus: board descriptor, clocks and reset-time pin levels, key map
 #include "board.h"
 #include "config.h"
 #include "d878uv.h"
@@ -16,11 +16,11 @@
 #include "modem/sct/sct_dmr.h"
 #endif
 
-// Receive only until the transmit path is proven (docs/testing/d878uv-bringup.md 4.2): the core refuses a key-up on a
-// band whose .tx is false. A bench build (D878UV_TX_BENCH=1, txguard.h) marks them for the transmit bring-up
+// Transmit on both bands (the transmit plan's Task 8); a receive-only build (D878UV_TX=0, txguard.h) marks them off,
+// and the core refuses a key-up on a band whose .tx is false
 static const band_t bands[] = {
-	{ 136000000, 174000000, D878UV_TX_BENCH },
-	{ 400000000, 480000000, D878UV_TX_BENCH },
+	{ 136000000, 174000000, D878UV_TX },
+	{ 400000000, 480000000, D878UV_TX },
 };
 
 static const char *const power_names[] = { "Low", "Mid", "High", "Turbo" };

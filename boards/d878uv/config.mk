@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The RadioFoundry Authors
 # AT-D878UVII Plus feature defaults (config/features.mk lists them all). Bring-up state: docs/testing/d878uv-bringup.md.
-# Receive only; RAM is the limit (96 KB, no CCM)
+# RAM is the limit (96 KB, no CCM)
 # What the hardware can't do
 CONFIG_AM_RX ?= n
 BOARD_UNSUPPORTED += AM_RX	# no air band receiver: the AT1846S is FM only (docs/spec/airband-and-broadcast.md)
 BOARD_UNSUPPORTED += FONT_XL	# the 160x128 panel is too small for the large font (it is for 240 px and wider)
 # What the hardware can do but this radio's driver or glue doesn't yet (the bring-up plan's later tasks)
 # DMR through the SCT3258 baseband, which carries its own vocoder and plays the voice to the codec itself
-# (CAP_MODEM_VOICE): receive only for now. What needs the voice frames on the MCU is not written; with DMR on, what
+# (CAP_MODEM_VOICE). What needs the voice frames on the MCU is not written; with DMR on, what
 # needs RAM this radio doesn't have is off (as on the family's other GD32 board)
 CONFIG_DMR ?= y
 BOARD_NO_PCM := y
@@ -49,7 +49,7 @@ BOARD_NOT_WRITTEN += NXDN	# the same tap (above)
 BOARD_NOT_WRITTEN += NXDN_SCRAMBLER	# needs NXDN (above)
 BOARD_NOT_WRITTEN += APRS_RX	# the receive audio tap isn't measured on this radio
 BOARD_NOT_WRITTEN += APRS_IGATE	# needs APRS receive (above)
-BOARD_NOT_WRITTEN += APRS_AFSK	# the AFSK tone path (transmit) isn't measured, and the radio is receive only
+BOARD_NOT_WRITTEN += APRS_AFSK	# the AFSK tone path on transmit isn't measured
 # RAM with DMR on, as on the family's other GD32 board: satellite tracking and signaling tones don't fit
 CONFIG_SATELLITE_TLE ?= n
 CONFIG_SIG_TONES ?= n
