@@ -109,8 +109,39 @@ static void test_many_steps(void)
 	CHECK(bench_key(&b, 1, false) == (BA_UNDO | BA_FINISH) && b.undo_step == 299);
 }
 
+// An install (the stub entry) takes the screen: the run ends where it is, the step's settings put back, PTT included
+static void test_yield_mid_run_undoes_the_step(void)
+{
+	static const uint8_t ptt[2] = { BENCH_PTT, BENCH_PTT };
+	bench_t b;
+	bench_init(&b, ptt, 2);
+	bench_key(&b, 1, false);
+	bench_key(&b, 1, false);		// on step 1, keyed phase
+	CHECK(b.phase == BP_KEY);
+	CHECK(bench_yield(&b) == (BA_UNDO | BA_FINISH));
+	CHECK(b.phase == BP_DONE && b.undo_step == 1);
+	CHECK(bench_key(&b, 1, false) == BA_NONE);	// and nothing after
+	CHECK(bench_yield(&b) == BA_NONE);
+}
+
+// Before the first key no step was applied, so there is nothing to put back; in playback the playing stops too
+static void test_yield_before_start_and_in_playback(void)
+{
+	bench_t b;
+	bench_init(&b, kinds, 3);
+	CHECK(bench_yield(&b) == BA_FINISH && b.phase == BP_DONE);
+	bench_init(&b, kinds, 3);
+	bench_key(&b, 1, false);
+	bench_key(&b, 1, false);
+	bench_key(&b, 1, false);		// step 1, playing back
+	CHECK(b.phase == BP_PLAYBACK);
+	CHECK(bench_yield(&b) == (BA_PLAY_STOP | BA_UNDO | BA_FINISH) && b.undo_step == 1);
+}
+
 int main(void)
 {
+	test_yield_mid_run_undoes_the_step();
+	test_yield_before_start_and_in_playback();
 	test_many_steps();
 	test_ptt_step_is_one_phase();
 	test_first_key_picks_next();

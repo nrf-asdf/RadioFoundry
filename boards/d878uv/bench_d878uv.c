@@ -7,7 +7,9 @@
 // marks and the RF chip's audio levels for the debug link afterwards (diag). Started by the debug link (chip 7, any
 // write) once the radio is set up. The task holds the display's lock for good, which also stops the keypad scan, so the
 // PTT goes to the radio from here (the transmit guard's limits as for any key). Power off, or restart over the debug
-// link, to end it; restart before an install (the stub entry needs the screen). The step logic is bench_steps.h, a
+// link, to end it. An install ends it too: the stub entry holds the frame (gfx_hold) and needs the screen for its
+// banner, so the run lets go of the PTT, puts its step back and gives the lock up (a debug link screen capture holds
+// the frame the same way and ends a run as well). The step logic is bench_steps.h, a
 // run's steps the table below
 #include "config.h"
 
@@ -21,6 +23,7 @@
 #include "task.h"
 #include "bench_steps.h"
 #include "radio/radio.h"
+#include "ui/gfx.h"
 
 #define POLL_MS		20u
 #define LONG_MS		800u
@@ -305,6 +308,9 @@ static void bench_task(void *arg)
 	bool ptt = false;
 	for (;;) {
 		vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+		if (gfx_held(hal_millis())) {
+			break;			// an install wants the screen
+		}
 		// The PTT to the radio from here, only in a PTT step
 		bool p = !mcu_pin_read(PIN_PTT) && b.phase == BP_KEY;
 		if (p != ptt) {
@@ -333,6 +339,14 @@ static void bench_task(void *arg)
 			draw((markbits[b.step / 8u] >> (b.step % 8u)) & 1u);
 			held = 0;
 		}
+	}
+	if (ptt) {
+		radio_req_ptt(false);
+	}
+	act(bench_yield(&b));
+	d878uv_display_unlock();
+	for (;;) {
+		vTaskDelay(pdMS_TO_TICKS(1000));	// the results stay for diag
 	}
 }
 

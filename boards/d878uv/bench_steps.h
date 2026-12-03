@@ -109,4 +109,21 @@ static inline uint8_t bench_play_ended(bench_t *b)
 	return BA_NONE;
 }
 
+// Something else needs the radio (an install takes the screen): end the run where it is. A step that was applied is
+// put back, a playback stopped
+static inline uint8_t bench_yield(bench_t *b)
+{
+	if (b->phase == BP_DONE) {
+		return BA_NONE;
+	}
+	if (b->phase == BP_PICK_KEY) {
+		b->phase = BP_DONE;
+		return BA_FINISH;
+	}
+	uint8_t stop = b->phase == BP_PLAYBACK ? BA_PLAY_STOP : BA_NONE;
+	b->undo_step = b->step;
+	b->phase = BP_DONE;
+	return (uint8_t)(stop | BA_UNDO | BA_FINISH);
+}
+
 #endif

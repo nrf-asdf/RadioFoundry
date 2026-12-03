@@ -24,8 +24,6 @@ timed, self-stepping hunts had not. Written for that radio (`boards/d878uv/bench
 
 ```
 make BOARD=d878uv "D878UV_DEFS=-DD878UV_BENCH_STEPS=1 -DD878UV_TX_BENCH=1 -DD878UV_BENCH_TXPATH=1 -DD878UV_TX_TRIM_10HZ=-100" BUILD=build/t-bench -j8
-python3 tools/rfoundry_debug.py reboot              # always restart first: a running runner holds the screen, and
-                                                    # the stub entry needs it (an install hangs until a power cycle)
 python3 stub/stubtool.py PORT --board d878uv --rfoundry-enter --write-app build/t-bench/rfoundry_d878uv.bin --boot reset
 python3 tools/rfoundry_debug.py radio set tot_s 2   # before tuning: the time-out ends bench keys with a terminator
 python3 tools/rfoundry_debug.py radio mode fm       # then the channel: mode, freq, cc, ts, target
@@ -127,6 +125,7 @@ Rules that paid off:
 - The USB cable in the accessory jack mutes the speaker and the internal microphone: any audio test runs with it out.
 - Prove the measuring instrument before trusting "nothing".
 - An AGC overrides a gain register: switch it off before sweeping that gain.
-- Restart before installing over a running runner; set the time-out before tuning a channel.
+- Set the time-out before tuning a channel. An install over a running runner ends the run (it gives the screen to the
+  stub entry); a debug link screen capture ends it the same way.
 - A setting that is "accepted" (acknowledged) isn't proven to work: read state back during the key, or measure.
 - A busy frequency (a 433.92 MHz sensor near the bench) makes FM receive tests come and go; pick a quiet one.
