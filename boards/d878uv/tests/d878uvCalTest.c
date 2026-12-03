@@ -52,6 +52,41 @@ static void test_wrong_marker(void)
 	CHECK(!c.valid);
 }
 
+// The transmit frequency correction, Hz, big-endian at 0x099 (UHF) and 0x0D9 (VHF): the radio's own 0x0546 and 0, with
+// the neighbors the radio has (0x07D0, then 3000 at 0x09D), so a misplaced read shows
+static void test_freq_corr(void)
+{
+	cal878_t c;
+	make_block();
+	static const uint8_t uhf[8] = { 0x05, 0x46, 0x07, 0xD0, 0x0B, 0xB8, 0x0A, 0x8C };
+	static const uint8_t vhf[8] = { 0x00, 0x00, 0x00, 0x00, 0x0B, 0xB8, 0x0A, 0x8C };
+	memcpy(&blk[0x99], uhf, sizeof(uhf));
+	memcpy(&blk[0xD9], vhf, sizeof(vhf));
+	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
+	CHECK(c.uhf_freq_corr == 1350 && c.vhf_freq_corr == 0);
+	// Subtracted in its band; nothing else moves
+	CHECK(cal878_tx_hz(&c, 432775000u) == 432773650u);
+	CHECK(cal878_tx_hz(&c, 400000000u) == 399998650u);
+	CHECK(cal878_tx_hz(&c, 145500000u) == 145500000u);
+	CHECK(cal878_tx_hz(&c, 300000000u) == 300000000u);
+	// Signed: a radio that runs low is moved up
+	blk[0x99] = 0xFF;
+	blk[0x9A] = 0x38;	// -200
+	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
+	CHECK(cal878_tx_hz(&c, 432775000u) == 432775200u);
+	// Beyond 5 kHz (12 ppm at 433 MHz) the value isn't a correction: ignored. So is an invalid block, or none
+	blk[0x99] = 0x20;
+	blk[0x9A] = 0x00;
+	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
+	CHECK(cal878_tx_hz(&c, 432775000u) == 432775000u);
+	blk[0x99] = 0x05;
+	blk[0x9A] = 0x46;
+	static const uint8_t erased[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
+	CHECK(cal878_parse(blk, sizeof(blk), erased, &c));
+	CHECK(cal878_tx_hz(&c, 432775000u) == 432775000u);
+	CHECK(cal878_tx_hz(NULL, 432775000u) == 432775000u);
+}
+
 static void test_short(void)
 {
 	cal878_t c;
@@ -65,6 +100,7 @@ int main(void)
 	test_valid();
 	test_wrong_marker();
 	test_short();
+	test_freq_corr();
 	if (failures) {
 		printf("d878uvCalTest: %d failures\n", failures);
 		return 1;

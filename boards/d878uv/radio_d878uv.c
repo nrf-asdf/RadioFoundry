@@ -126,6 +126,13 @@ static uint32_t tx_hz;		// the frequency of the last key-up
 static bool fm_tx_regs;			// an FM key changed the AT1846S's voice source and gains (rf_fm_tx.h)
 static uint16_t fm_rx_3a, fm_rx_44, fm_rx_41;	// their receive values, put back by tx_off
 static int16_t tx_trim_10hz = D878UV_TX_TRIM_10HZ;	// the bench's transmit frequency offset, 10 Hz units (chip 10 reg 1)
+
+// The frequency the RF chip tunes for a key-up on hz: the calibration's correction (cal878_tx_hz), then the bench's
+// trim on top for experiments (0 unless set over the debug link)
+static uint32_t tx_tune_hz(uint32_t hz)
+{
+	return (uint32_t)((int32_t)cal878_tx_hz(d878uv_cal(), hz) + 10 * (int32_t)tx_trim_10hz);
+}
 #endif
 static bool uhf;
 static at1846s_tone_t rx_tone_type;
@@ -283,7 +290,7 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 			tx_refused++;
 			return false;
 		}
-		uint32_t thz = (uint32_t)((int32_t)hz + 10 * (int32_t)tx_trim_10hz);
+		uint32_t thz = tx_tune_hz(hz);
 		if (!at1846s_set_freq(&rf, thz, thz) || !at1846s_set_state(&rf, AT1846S_STATE_DMR_TX)) {
 			board_rf_safe();
 			tx_refused++;
@@ -312,7 +319,7 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 	// transmitter (PE6), then the PA's level last
 	// FM voice (the transmit plan's Task 7): the AT1846S modulates from its own microphone input (rf_fm_tx.h); the
 	// baseband stays in analog receive. The microphone on (GPIO3 low), the mic as the TX voice source, the TX gains
-	uint32_t thz = (uint32_t)((int32_t)hz + 10 * (int32_t)tx_trim_10hz);
+	uint32_t thz = tx_tune_hz(hz);
 	if (!at1846s_set_freq(&rf, thz, thz) || !at1846s_set_state(&rf, AT1846S_STATE_FM_TX)) {
 		board_rf_safe();
 		tx_refused++;

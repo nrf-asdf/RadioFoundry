@@ -23,7 +23,10 @@ typedef struct {
 	uint8_t uhf[CAL878_LEVELS][CAL878_UHF_LEN];
 	uint8_t vhf[CAL878_LEVELS][CAL878_VHF_LEN];
 	uint32_t uhf_hz[3], vhf_hz[3];	// the band points at 0x140 and 0x180 (I: edges and mid-band)
+	int16_t uhf_freq_corr, vhf_freq_corr;	// the transmit frequency correction, Hz, at 0x099 and 0x0D9
 } cal878_t;
+
+#define CAL878_FREQ_CORR_MAX	5000	// Hz: beyond this (12 ppm at 433 MHz) a value isn't taken as a correction
 
 // 8 BCD digits, most significant first, in 10 Hz units; 0 if a digit isn't decimal
 static inline uint32_t cal878_bcd_hz(const uint8_t *b)
@@ -55,6 +58,8 @@ static inline bool cal878_parse(const uint8_t *head, uint32_t len, const uint8_t
 		out->uhf_hz[i] = cal878_bcd_hz(&head[0x140u + 4u * i]);
 		out->vhf_hz[i] = cal878_bcd_hz(&head[0x180u + 4u * i]);
 	}
+	out->uhf_freq_corr = (int16_t)(head[0x99u] << 8 | head[0x9Au]);
+	out->vhf_freq_corr = (int16_t)(head[0xD9u] << 8 | head[0xDAu]);
 	out->valid = memcmp(mark, valid_mark, sizeof(valid_mark)) == 0;
 	return true;
 }
@@ -75,6 +80,30 @@ static inline uint16_t cal878_dac(const cal878_t *c, uint32_t hz, uint8_t level)
 		return (uint16_t)(c->vhf[level][(hz - 136000000u) / 1000000u] << 4);
 	}
 	return 0;
+}
+
+// The frequency to tune for a transmission on hz: hz less its band's correction. The value at 0x099 (0x0546 = 1350 on
+// the bring-up radio) is the transmitter's error in Hz: subtracted, the carrier measured where the stock firmware puts
+// it (bring-up session 58, a HackRF against an FT-7900). Signed (inferred: a radio that runs low); fixed Hz across the
+// band (inferred: only 432.775 MHz measured). hz unchanged without a valid block, outside both bands, or past
+// CAL878_FREQ_CORR_MAX
+static inline uint32_t cal878_tx_hz(const cal878_t *c, uint32_t hz)
+{
+	if (c == NULL || !c->valid) {
+		return hz;
+	}
+	int32_t corr;
+	if (hz >= 400000000u && hz < 400000000u + CAL878_UHF_LEN * 1000000u) {
+		corr = c->uhf_freq_corr;
+	} else if (hz >= 136000000u && hz < 136000000u + CAL878_VHF_LEN * 1000000u) {
+		corr = c->vhf_freq_corr;
+	} else {
+		return hz;
+	}
+	if (corr > CAL878_FREQ_CORR_MAX || corr < -CAL878_FREQ_CORR_MAX) {
+		return hz;
+	}
+	return (uint32_t)((int32_t)hz - corr);
 }
 
 #endif

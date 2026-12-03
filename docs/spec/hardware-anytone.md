@@ -225,7 +225,9 @@ Calibration block layout (offsets from 0x02F60000; ranges not listed are 0xFF):
 
 | Offset | Bytes | Content |
 |---|---|---|
-| 0x000–0x035, 0x040–0x04E, 0x080–0x0A6, 0x0C0–0x0E6, 0x100–0x108 | small blocks | Not identified |
+| 0x000–0x035, 0x040–0x04E | small blocks | Not identified |
+| 0x080–0x0A6 (UHF), 0x0C0–0x0E6 (VHF) | 39 each | Per band, big-endian 16-bit values. At 0x08A, 0x08C, 0x08E (0x0CA…): three values that fall with frequency, one per calibration point (UHF 1564, 1356, 1200; VHF 4733, 4064, 3649): most likely the modulation gain at each point (I, from the shape). **At 0x099 (0x0D9): the transmit frequency correction in Hz, signed, subtracted from the transmit frequency**: 1350 (UHF) and 0 (VHF) on this radio. Subtracting 1350 put the carrier where the stock firmware puts it, measured with a HackRF at 432.775 MHz (2026-12-03); fixed Hz across the band or scaled with frequency is not known. Then 2000 (UHF only) and 3000, 2700, 3000, 2700 (both): not identified (squelch thresholds, I) |
+| 0x100 | 8 | The baseband's `DMR_OFFSET` field: offset 110, length 720 (I, from the field's layout and its default length), then 720 twice |
 | 0x140, 0x160, 0x180, 0x1A0 | 12 each | Three frequencies, 8 BCD digits in 10 Hz units, most significant first: 0x140 and 0x160 hold about 440.1, 400.2 and 479.9 MHz; 0x180 and 0x1A0 about 155.1, 136.2 and 173.9 MHz. Band edges and mid-band points of the calibration (I) |
 | 0x200, 0x280, 0x300, 0x380 | 121 each | One byte per MHz, 400–520 MHz (I, from the length); the values rise from table to table, so one table per TX power level (I) |
 | 0x400, 0x440, 0x480, 0x4C0 | 39 each | One byte per MHz, 136–174 MHz; one table per power level (I) |

@@ -23,7 +23,7 @@ timed, self-stepping hunts had not. Written for that radio (`boards/d878uv/bench
 ### Build, install, start
 
 ```
-make BOARD=d878uv "D878UV_DEFS=-DD878UV_BENCH_STEPS=1 -DD878UV_TX_BENCH=1 -DD878UV_BENCH_TXPATH=1 -DD878UV_TX_TRIM_10HZ=-100" BUILD=build/t-bench -j8
+make BOARD=d878uv "D878UV_DEFS=-DD878UV_BENCH_STEPS=1 -DD878UV_TX_BENCH=1 -DD878UV_BENCH_TXPATH=1" BUILD=build/t-bench -j8
 python3 stub/stubtool.py PORT --board d878uv --rfoundry-enter --write-app build/t-bench/rfoundry_d878uv.bin --boot reset
 python3 tools/rfoundry_debug.py radio set tot_s 2   # before tuning: the time-out ends bench keys with a terminator
 python3 tools/rfoundry_debug.py radio mode fm       # then the channel: mode, freq, cc, ts, target
