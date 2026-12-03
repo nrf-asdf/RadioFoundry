@@ -19,6 +19,7 @@
 #include "../anytone_family/pa_gate.h"
 #include "rf_gpio.h"
 #include "rf_fm_tx.h"
+#include "radio/ref_trim.h"
 #if CONFIG_DMR
 #include "modem/sct/sct_dmr.h"
 #endif
@@ -119,6 +120,25 @@ static void bench_rf_unkey(void)
 #endif
 static uint32_t rx_hz;		// the receive frequency rx() last tuned (tx_off returns to it)
 static uint32_t tx_hz;		// the frequency of the last key-up
+
+// The reference trim (hal_radio_t.ref_trim, radio-features.md 6.1): no reference control is known (PA5 is a switch,
+// not a trim: bring-up session 58), so the AT1846S is programmed at f x (1 + trim), receive and transmit. The trim is
+// the calibration's (cal878_ref_ppb) plus the user's Freq trim
+static volatile int16_t trim_ppb;
+
+static uint32_t synth_hz(uint32_t hz)
+{
+	return ref_trim_tune_hz(hz, cal878_ref_ppb(d878uv_cal(), hz) + trim_ppb);
+}
+
+#if CONFIG_REF_TRIM
+// Taken at the next tune, so the RF chip's bus stays the radio task's: true asks the core for one
+static bool ref_trim(int16_t ppb)
+{
+	trim_ppb = ppb;
+	return true;
+}
+#endif
 #ifndef D878UV_TX_TRIM_10HZ
 #define D878UV_TX_TRIM_10HZ	0
 #endif
@@ -127,11 +147,11 @@ static bool fm_tx_regs;			// an FM key changed the AT1846S's voice source and ga
 static uint16_t fm_rx_3a, fm_rx_44, fm_rx_41;	// their receive values, put back by tx_off
 static int16_t tx_trim_10hz = D878UV_TX_TRIM_10HZ;	// the bench's transmit frequency offset, 10 Hz units (chip 10 reg 1)
 
-// The frequency the RF chip tunes for a key-up on hz: the calibration's correction (cal878_tune_hz), then the bench's
-// trim on top for experiments (0 unless set over the debug link)
+// The frequency the RF chip tunes for a key-up on hz: the reference trim's (synth_hz), then the bench's trim on top for
+// experiments (0 unless set over the debug link)
 static uint32_t tx_tune_hz(uint32_t hz)
 {
-	return (uint32_t)((int32_t)cal878_tune_hz(d878uv_cal(), hz) + 10 * (int32_t)tx_trim_10hz);
+	return (uint32_t)((int32_t)synth_hz(hz) + 10 * (int32_t)tx_trim_10hz);
 }
 #endif
 static bool uhf;
@@ -216,7 +236,7 @@ static bool rx(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone)
 	bool ok = at1846s_set_bandwidth(&rf, bw == RADIO_BW_25K ? AT1846S_BW_25K : AT1846S_BW_12K5) &&
 		  at1846s_set_mode(&rf, mode == RADIO_MODE_DMR ? AT1846S_MODE_DMR : AT1846S_MODE_FM) &&
 		  rf_gpio_apply() &&
-		  at1846s_set_freq(&rf, cal878_tune_hz(d878uv_cal(), hz), cal878_tune_hz(d878uv_cal(), hz)) &&
+		  at1846s_set_freq(&rf, synth_hz(hz), synth_hz(hz)) &&
 		  at1846s_set_rx_tone(&rf, rx_tone_type, value) &&
 		  at1846s_set_state(&rf, AT1846S_STATE_RX);
 	tune_set(rxtune_duty(hz));	// the front end's tuning voltage (rxtune.h)
@@ -385,7 +405,7 @@ static void tx_off(void)
 		// Back to receive on the channel as it was tuned: the core doesn't retune after a transmission (the receiver
 		// stayed off after the first keys, measured)
 		(void)at1846s_set_state(&rf, AT1846S_STATE_IDLE);
-		uint32_t rhz = cal878_tune_hz(d878uv_cal(), rx_hz);	// corrected as rx() tunes it
+		uint32_t rhz = synth_hz(rx_hz);	// trimmed as rx() tunes it
 		(void)at1846s_set_freq(&rf, rhz, rhz);
 		(void)at1846s_set_state(&rf, AT1846S_STATE_RX);
 	}
@@ -915,6 +935,9 @@ const hal_radio_t d878uv_radio = {
 	.audio = audio,
 	.volume = volume,
 	.volume_pcm = true,	// DMR's voice and its beeps go through the codec's HPL
+#if CONFIG_REF_TRIM
+	.ref_trim = ref_trim,
+#endif
 };
 
 // board.chip_reg_bytes (debuglink.md 3.24): chip 5 is the baseband's fields of any length (page = the packet TYPE,

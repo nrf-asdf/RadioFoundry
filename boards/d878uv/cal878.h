@@ -82,29 +82,35 @@ static inline uint16_t cal878_dac(const cal878_t *c, uint32_t hz, uint8_t level)
 	return 0;
 }
 
-// The frequency to tune the RF chip to for hz, receive or transmit: hz less its band's correction. The value at 0x099
-// (0x0546 = 1350 on the bring-up radio) is the reference's error in Hz: subtracted, the carrier measured where the stock
-// firmware puts it (bring-up session 58, a HackRF against an FT-7900), FM and DMR alike. The synthesizer tunes receive
-// from the same reference, so receive takes it too. Signed (inferred: a radio that runs low); fixed Hz across the band
-// (inferred: only 432.775 MHz measured). hz unchanged without a valid block, outside both bands, or past
-// CAL878_FREQ_CORR_MAX
-static inline uint32_t cal878_tune_hz(const cal878_t *c, uint32_t hz)
+// One band's correction as a reference trim, ppb (core/radio/ref_trim.h): its value (Hz high at its first point, -)
+// over that point's frequency. 0 when the value is 0, past CAL878_FREQ_CORR_MAX, or the point unreadable
+static inline int32_t cal878_band_ppb(int32_t corr_hz, uint32_t point_hz)
+{
+	if (corr_hz == 0 || corr_hz > CAL878_FREQ_CORR_MAX || corr_hz < -CAL878_FREQ_CORR_MAX || point_hz == 0u) {
+		return 0;
+	}
+	int64_t n = -(int64_t)corr_hz * 1000000000;
+	int64_t half = (int64_t)(point_hz / 2u);
+	return (int32_t)((n + (n < 0 ? -half : half)) / (int64_t)point_hz);
+}
+
+// The reference trim, ppb, the calibration gives for tuning hz, receive or transmit: programmed at
+// ref_trim_tune_hz(hz, this + the user's Freq trim), as radio-features.md 6.1's synthesizer-only boards do. The value
+// at 0x099 (UHF; 0x0D9 VHF) is the transmitter's error in Hz at the band's first calibration point (0x0546 = 1350 on
+// the bring-up radio: subtracted at 432.775 MHz, the carrier measured where the stock firmware puts it, bring-up
+// session 58). The error is the reference's, the same fraction on both bands (4.0 ppm at UHF, 4.1 at VHF, measured):
+// hz's band uses its own value, or the other band's when its own is 0 (the bring-up radio's VHF). 0 without a valid
+// block
+static inline int32_t cal878_ref_ppb(const cal878_t *c, uint32_t hz)
 {
 	if (c == NULL || !c->valid) {
-		return hz;
+		return 0;
 	}
-	int32_t corr;
-	if (hz >= 400000000u && hz < 400000000u + CAL878_UHF_LEN * 1000000u) {
-		corr = c->uhf_freq_corr;
-	} else if (hz >= 136000000u && hz < 136000000u + CAL878_VHF_LEN * 1000000u) {
-		corr = c->vhf_freq_corr;
-	} else {
-		return hz;
-	}
-	if (corr > CAL878_FREQ_CORR_MAX || corr < -CAL878_FREQ_CORR_MAX) {
-		return hz;
-	}
-	return (uint32_t)((int32_t)hz - corr);
+	int32_t uhf = cal878_band_ppb(c->uhf_freq_corr, c->uhf_hz[0]);
+	int32_t vhf = cal878_band_ppb(c->vhf_freq_corr, c->vhf_hz[0]);
+	bool is_vhf = hz < 300000000u;
+	int32_t own = is_vhf ? vhf : uhf, other = is_vhf ? uhf : vhf;
+	return own != 0 ? own : other;
 }
 
 #endif

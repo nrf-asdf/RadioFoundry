@@ -24,9 +24,10 @@ static void make_block(void)
 			blk[0x400 + 0x40 * t + i] = (uint8_t)(0x20 * (t + 1) + i % 5);
 		}
 	}
-	// The band points at 0x140: 440.12500 MHz as 8 BCD digits in 10 Hz units
-	static const uint8_t pt[4] = { 0x44, 0x01, 0x25, 0x00 };
+	// The band points at 0x140 and 0x180: 440.12500 and 155.12500 MHz as 8 BCD digits in 10 Hz units
+	static const uint8_t pt[4] = { 0x44, 0x01, 0x25, 0x00 }, vpt[4] = { 0x15, 0x51, 0x25, 0x00 };
 	memcpy(&blk[0x140], pt, sizeof(pt));
+	memcpy(&blk[0x180], vpt, sizeof(vpt));
 }
 
 static void test_valid(void)
@@ -64,27 +65,39 @@ static void test_freq_corr(void)
 	memcpy(&blk[0xD9], vhf, sizeof(vhf));
 	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
 	CHECK(c.uhf_freq_corr == 1350 && c.vhf_freq_corr == 0);
-	// Subtracted in its band; nothing else moves
-	CHECK(cal878_tune_hz(&c, 432775000u) == 432773650u);
-	CHECK(cal878_tune_hz(&c, 400000000u) == 399998650u);
-	CHECK(cal878_tune_hz(&c, 145500000u) == 145500000u);
-	CHECK(cal878_tune_hz(&c, 300000000u) == 300000000u);
+	// As a fraction of the reference (radio-features.md 6.1): 1350 Hz high at the UHF point, 440.125 MHz, is 3067 ppb
+	// high, so the trim is -3067 ppb. 432.775 MHz then moves down 1327 Hz; VHF, whose own value is 0, takes the same
+	// fraction (one reference: measured 4.0 ppm at UHF and 4.1 at VHF on the bring-up radio)
+	CHECK(cal878_ref_ppb(&c, 432775000u) == -3067);
+	CHECK(cal878_ref_ppb(&c, 146500000u) == -3067);
+	// A band with a value of its own uses it, at its own point (155.125 MHz): 450 Hz is 2901 ppb
+	blk[0xD9] = 0x01;
+	blk[0xDA] = 0xC2;
+	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
+	CHECK(cal878_ref_ppb(&c, 146500000u) == -2901);
+	CHECK(cal878_ref_ppb(&c, 432775000u) == -3067);
+	blk[0xD9] = 0x00;
+	blk[0xDA] = 0x00;
 	// Signed: a radio that runs low is moved up
 	blk[0x99] = 0xFF;
-	blk[0x9A] = 0x38;	// -200
+	blk[0x9A] = 0x38;	// -200 Hz: +454 ppb
 	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
-	CHECK(cal878_tune_hz(&c, 432775000u) == 432775200u);
-	// Beyond 5 kHz (12 ppm at 433 MHz) the value isn't a correction: ignored. So is an invalid block, or none
+	CHECK(cal878_ref_ppb(&c, 432775000u) == 454);
+	// Beyond 5 kHz (12 ppm at 433 MHz) the value isn't a correction: none. Nor without a valid block, a block, or the
+	// band's reference point
 	blk[0x99] = 0x20;
 	blk[0x9A] = 0x00;
 	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
-	CHECK(cal878_tune_hz(&c, 432775000u) == 432775000u);
+	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
 	blk[0x99] = 0x05;
 	blk[0x9A] = 0x46;
 	static const uint8_t erased[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
 	CHECK(cal878_parse(blk, sizeof(blk), erased, &c));
-	CHECK(cal878_tune_hz(&c, 432775000u) == 432775000u);
-	CHECK(cal878_tune_hz(NULL, 432775000u) == 432775000u);
+	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
+	CHECK(cal878_ref_ppb(NULL, 432775000u) == 0);
+	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
+	c.uhf_hz[0] = 0;
+	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
 }
 
 static void test_short(void)
