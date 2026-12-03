@@ -55,6 +55,11 @@ void d878uv_hunt_start(uint8_t which);	// 1 the DMR voice hunt, 2 the FM hunt, 3
 int d878uv_modem_field_bytes(uint8_t type, uint8_t id, const uint8_t *data, uint8_t n, uint8_t *out, uint8_t cap);
 bool d878uv_modem_field(uint8_t type, uint8_t id, uint32_t *val, bool write);
 void d878uv_modem_analog(bool on);	// FM through the baseband: asked, set by the modem task
+void d878uv_modem_fm_tx(bool on);	// FM transmit through the baseband (and back to analog receive)
+void d878uv_modem_fm_tx_tone(uint8_t debug);	// bench: WORK_MODE's debug byte in FM transmit (1 mod-port sine, 9 test tone)
+void d878uv_modem_fm_tx_extra(uint8_t mask);	// also 16 VOCODER_SEL+PROCESS_MODE, 32 SUBAUDIO, 64 duplex, 128 PROCESS_MODE 131	// bench: 1 CALL_START, 2 ANALOG_CONFIG, 4 DC_OFFSET, 8 MOD_GAIN
+bool d878uv_modem_fm_tx_on(void);	// the baseband is in analog transmit
+void d878uv_modem_analog_rec(uint8_t *have, uint8_t *list, uint8_t *done, int8_t *last, uint8_t *last_id, uint16_t *runs);	// diag
 #endif
 #ifndef D878UV_BENCH_STEPS
 #define D878UV_BENCH_STEPS	0	// bench: the operator-paced step runner (bench_d878uv.c)
@@ -67,7 +72,9 @@ void d878uv_bench_mic(const uint8_t v[7]);
 void d878uv_bench_rf(uint16_t r30, uint16_t r3a);
 void d878uv_bench_agc(uint8_t r56, uint8_t r58);
 void d878uv_bench_dac(uint16_t dac);
-void d878uv_bench_rf_gpio(uint16_t r1f);	// the AT1846S's GPIO word (0x1F) at the next DMR key, 0: the board's
+void d878uv_bench_rf_gpio(uint16_t r1f);
+void d878uv_bench_rfmode(uint8_t m);
+void d878uv_bench_rf_writes(const uint8_t *regs, const uint16_t *vals, uint8_t n);	// FM keys: RF chip writes, put back after	// FM keys: 1 the RF chip's DMR table, 2 its 0x40 bit 0 only, 0 as is	// the AT1846S's GPIO word (0x1F) at the next DMR key, 0: the board's
 void d878uv_bench_floating(uint8_t r3a);	// the codec's page 1 0x3A (inputs weakly to the common mode) at the next key	// the PA drive from the next key, capped (txguard.h)	// the codec's left AGC (page 0 0x56, 0: off) and its maximum gain (0x58) at the next key	// the AT1846S's 0x30 and 0x3A at the next DMR key, 0: the driver's	// the codec writes at the next key: 0x33 0x34 0x36 0x37 0x39 0x3B 0x3C
 
 #ifndef D878UV_AUDIO_HUNT

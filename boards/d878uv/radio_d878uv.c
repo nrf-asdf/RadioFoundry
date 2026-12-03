@@ -18,6 +18,10 @@
 #include "txguard.h"
 #include "../anytone_family/pa_gate.h"
 #include "rf_gpio.h"
+#include "rf_fm_tx.h"
+#if CONFIG_DMR
+#include "modem/sct/sct_dmr.h"
+#endif
 
 // ---- the 3-wire bus
 
@@ -79,7 +83,26 @@ static at1846s_t rf;
 static bool rf_ok;
 static radio_mode_t mode;
 #if D878UV_BENCH_STEPS
-static uint16_t bench_r30, bench_r3a, bench_r1f;	// the bench runner's RF chip words for the next key, 0: the driver's
+static uint16_t bench_r30, bench_r3a, bench_r1f, bench_saved_3a;
+static struct {
+	uint8_t reg;
+	uint16_t val, saved;
+} bench_rfw[3];			// FM keys: RF chip register writes during the key, put back after
+static uint8_t bench_rfw_n, bench_rfw_on;
+void d878uv_bench_rf_writes(const uint8_t *regs, const uint16_t *vals, uint8_t n)
+{
+	bench_rfw_n = n > 3u ? 3u : n;
+	for (uint8_t i = 0; i < bench_rfw_n; i++) {
+		bench_rfw[i].reg = regs[i];
+		bench_rfw[i].val = vals[i];
+	}
+}
+static uint8_t bench_rfmode;		// FM keys: 1 the RF chip's DMR table, 2 only its 0x40 bit 0 (the 4FSK baseband)
+static bool bench_rfmode_on;
+void d878uv_bench_rfmode(uint8_t m)
+{
+	bench_rfmode = m;
+}	// the bench runner's RF chip words for the next key, 0: the driver's
 void d878uv_bench_rf(uint16_t r30, uint16_t r3a)
 {
 	bench_r30 = r30;
@@ -96,6 +119,11 @@ static uint32_t tx_hz;		// the frequency of the last key-up
 #define D878UV_TX_TRIM_10HZ	0
 #endif
 #if D878UV_TX_BENCH
+static bool fm_tx_regs;			// an FM key changed the AT1846S's voice source and gains (rf_fm_tx.h)
+static uint16_t fm_rx_3a, fm_rx_44, fm_rx_41;	// their receive values, put back by tx_off
+#if CONFIG_DMR
+static bool fm_tx;		// an FM key through the baseband: tx_off returns it to analog receive
+#endif
 static int16_t tx_trim_10hz = D878UV_TX_TRIM_10HZ;	// the bench's transmit frequency offset, 10 Hz units (chip 10 reg 1)
 #endif
 static bool uhf;
@@ -281,12 +309,51 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 	}
 	// An FM carrier (the transmit plan's Task 3): the RF chip into transmit, then the antenna path (PC4) and the
 	// transmitter (PE6), then the PA's level last
-	if (!at1846s_set_freq(&rf, hz, hz) || !at1846s_set_state(&rf, AT1846S_STATE_FM_TX)) {
+	// FM voice (the transmit plan's Task 7): the AT1846S modulates from its own microphone input (rf_fm_tx.h); the
+	// baseband stays in analog receive. The microphone on (GPIO3 low), the mic as the TX voice source, the TX gains
+	uint32_t thz = (uint32_t)((int32_t)hz + 10 * (int32_t)tx_trim_10hz);
+#if D878UV_BENCH_STEPS
+	if (bench_rfmode == 1u) {
+		(void)at1846s_set_mode(&rf, AT1846S_MODE_DMR);
+		bench_rfmode_on = true;
+	} else if (bench_rfmode == 2u) {
+		(void)at1846s_write_force(&rf, 0, 0x40, 0x0031);
+		bench_rfmode_on = true;
+	}
+#endif
+	if (!at1846s_set_freq(&rf, thz, thz) || !at1846s_set_state(&rf, AT1846S_STATE_FM_TX)) {
 		board_rf_safe();
 		tx_refused++;
 		return false;
 	}
 	(void)at1846s_write(&rf, 0, AT1846S_REG_GPIO, D878UV_RF_GPIO_TX);	// the microphone on (rf_gpio.h)
+	fm_rx_3a = fm_rx_44 = fm_rx_41 = 0;
+	if (at1846s_read(&rf, 0, 0x3A, &fm_rx_3a) && at1846s_read(&rf, 0, 0x44, &fm_rx_44) &&
+	    at1846s_read(&rf, 0, 0x41, &fm_rx_41)) {
+		(void)at1846s_write_force(&rf, 0, 0x3A, d878uv_fm_tx_3a(fm_rx_3a));
+		(void)at1846s_write_force(&rf, 0, 0x44, d878uv_fm_tx_44(fm_rx_44));
+		(void)at1846s_write_force(&rf, 0, 0x41, D878UV_FM_TX_41);
+		fm_tx_regs = true;
+	}
+#if D878UV_BENCH_STEPS
+	if (bench_r30 != 0u) {
+		(void)at1846s_write_force(&rf, 0, 0x30, bench_r30);
+	}
+	if (bench_r3a != 0u) {
+		(void)at1846s_write_force(&rf, 0, 0x3A, bench_r3a);
+	}
+	for (uint8_t i = 0; i < bench_rfw_n; i++) {
+		(void)at1846s_read(&rf, 0, bench_rfw[i].reg, &bench_rfw[i].saved);
+		(void)at1846s_write_force(&rf, 0, bench_rfw[i].reg, bench_rfw[i].val);
+	}
+	bench_rfw_on = bench_rfw_n;
+#if CONFIG_DMR
+	if (bench_rfmode == 4u) {	// 4: the baseband's analog transmit too (its experiments, session 54)
+		d878uv_modem_fm_tx(true);
+		fm_tx = true;
+	}
+#endif
+#endif
 	uint16_t ctl = 0;
 	tx_last_on = at1846s_read(&rf, 0, 0x30, &ctl) && (ctl & (1u << 6)) != 0;
 	tx_keys++;
@@ -307,6 +374,12 @@ static void tx_off(void)
 		tx_last_len_ms = hal_millis() - keyed_ms;
 	}
 	keyed = false;
+#if CONFIG_DMR && D878UV_TX_BENCH
+	if (fm_tx) {
+		fm_tx = false;
+		d878uv_modem_fm_tx(false);	// the baseband back to analog receive (CALL_STOP first)
+	}
+#endif
 	burst_disarm();		// the gate's guard first
 #if D878UV_TX_BENCH
 	pa_dac(false, 0);	// the PA's level off first
@@ -314,12 +387,39 @@ static void tx_off(void)
 	board_rf_safe();	// the transmitter's lines off before the RF chip changes state
 #if D878UV_BENCH_STEPS
 	if (rf_ok && bench_r3a != 0u) {
-		(void)at1846s_write_force(&rf, 0, 0x3A, 0x00C3u);	// the DMR table's voice path back
+		// The voice path back: as read before an FM key, else the DMR table's
+		(void)at1846s_write_force(&rf, 0, 0x3A, bench_saved_3a != 0u ? bench_saved_3a : 0x00C3u);
+		bench_saved_3a = 0;
 	}
 #endif
 	if (rf_ok) {
 		(void)at1846s_write_force(&rf, 0, AT1846S_REG_GPIO, D878UV_RF_GPIO_RX);	// the microphone off again
 	}
+#if D878UV_BENCH_STEPS
+	if (rf_ok) {
+		for (uint8_t i = 0; i < bench_rfw_on; i++) {
+			(void)at1846s_write_force(&rf, 0, bench_rfw[i].reg, bench_rfw[i].saved);
+		}
+		bench_rfw_on = 0;
+	}
+	if (rf_ok && bench_rfmode_on) {
+		bench_rfmode_on = false;
+		if (bench_rfmode == 2u) {
+			(void)at1846s_write_force(&rf, 0, 0x40, 0x0030);
+		} else {
+			(void)at1846s_set_mode(&rf, AT1846S_MODE_FM);
+		}
+	}
+#endif
+#if D878UV_TX_BENCH
+	// Last: the bench's own writes above were read with these in place
+	if (rf_ok && fm_tx_regs) {
+		fm_tx_regs = false;	// FM: the receive words back (the voice source "nothing", the gains)
+		(void)at1846s_write_force(&rf, 0, 0x3A, fm_rx_3a);
+		(void)at1846s_write_force(&rf, 0, 0x44, fm_rx_44);
+		(void)at1846s_write_force(&rf, 0, 0x41, fm_rx_41);
+	}
+#endif
 	if (rf_ok) {
 		// Back to receive on the channel as it was tuned: the core doesn't retune after a transmission (the receiver
 		// stayed off after the first keys, measured)
@@ -791,6 +891,15 @@ bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, boo
 		return true;
 	}
 #endif
+	// Chip 11, bench: the baseband's report log (reg = the field ID, 0xFF every field; write 1 on, 0 off), its lines
+	// in the debug link's log (sct_dmr_report_log)
+	if (chip == 11) {
+		if (write && (*val > 1u || !sct_dmr_report_log(reg, *val != 0))) {
+			return false;
+		}
+		*val = sct_dmr_report_logged(reg);
+		return true;
+	}
 	// Chip 5: the baseband's fields of up to 4 bytes (page = the packet TYPE), the longer ones through chip_reg_bytes
 	if (chip == 5) {
 		return d878uv_modem_field(page, reg, val, write);

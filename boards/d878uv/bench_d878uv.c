@@ -51,26 +51,31 @@ typedef struct {
 	uint16_t r30;
 	uint16_t r3a;
 	char name[28];
+	uint8_t tone;		// FM: WORK_MODE's debug byte (1 mod-port sine, 9 test tone, 0 the microphone)
+	uint8_t rfmode;		// FM: 1 the RF chip's DMR table during the key, 2 only its 0x40 bit 0, 3 its own FM
+	uint16_t extra;		// FM: fields before the transmit (d878uv_modem_fm_tx_extra)
+	uint8_t bypass;		// codec analog bypass: 1 the left mic PGA (MAL) to LOL, 2 to LOL and HPL
+	uint8_t nw;		// RF chip writes during an FM key
+	uint8_t wr[3];
+	uint16_t wv[3];
 } step_t;
 
-// Run "level" (2026-12-03): the toggle test found the enable: AT1846S GPIO3 LOW during the key put clear speech on
-// IN1L (near full scale at 40 dB). Now its level: the gain, the input resistance, the AGC, the bias, all with GPIO3 low
-#define GPIO3_LOW	((uint16_t)((0x90C3u & ~(3u << 6)) | (2u << 6)))
-#define L(n, bias, in, gain, agc, agcmax)	{ { bias, in, in, 0x10, 0x40, gain, 0x14 }, agc, agcmax, 0x00, 768, GPIO3_LOW, \
-						  0xFF, 0, 0, 0, 0, n }
+// FM voice transmit, run 17: run 15 again from the start (run 16's "nothing" was the receiver's volume at zero). Since
+// run 15 every FM key sets the mic source and the vendor gains (rf_fm_tx.h), so steps 4 and 5 now match; the baseband's
+// analog transmit is bench mode 4
+#define TN(n, r2, v2)	{ .mic = { 0 }, .dac = 512, .r30 = 0x6046, .r3a = 0x10C3, .port = 0xFF, .name = n, .rfmode = 3, \
+			  .nw = 3, .wr = { 0x35, 0x79, r2 }, .wv = { 10000, 0xD932, v2 } }
 static const step_t table[] = {
-	L("40K 0DB", 0x60, 0xC0, 0x00, 0x00, 0x20),
-	L("40K 10DB", 0x60, 0xC0, 0x14, 0x00, 0x20),
-	L("40K 20DB", 0x60, 0xC0, 0x28, 0x00, 0x20),
-	L("40K 30DB", 0x60, 0xC0, 0x3C, 0x00, 0x20),
-	L("40K 40DB", 0x60, 0xC0, 0x50, 0x00, 0x20),
-	L("10K 10DB", 0x60, 0x40, 0x14, 0x00, 0x20),
-	L("10K 20DB", 0x60, 0x40, 0x28, 0x00, 0x20),
-	L("40K AGC OURS", 0x60, 0xC0, 0x28, 0xA0, 0x20),
-	L("40K AGC MAKER 40", 0x60, 0xC0, 0x28, 0xC1, 0x50),
-	L("40K 20DB SILENT", 0x60, 0xC0, 0x28, 0x00, 0x20),
-	L("40K 20DB SUPPLY", 0x70, 0xC0, 0x28, 0x00, 0x20),
-	L("40K 20DB BIAS OFF", 0x00, 0xC0, 0x28, 0x00, 0x20),
+	TN("RF TONE - NO TALK", 0x41, 0x4405),
+	TN("RF TONE 2 - NO TALK", 0x41, 0x4431),
+	TN("RF TONE 3 - NO TALK", 0x59, 0x0FD0),
+	{ .mic = { 0 }, .dac = 512, .r30 = 0x6046, .r3a = 0x40C3, .port = 0xFF, .name = "RF MIC - TALK", .rfmode = 3 },
+	{ .mic = { 0 }, .dac = 512, .r30 = 0x6046, .r3a = 0x40C3, .port = 0xFF, .name = "RF MIC GAIN - TALK", .rfmode = 3,
+	  .nw = 2, .wr = { 0x44, 0x41 }, .wv = { 0x0FC8, 0x4705 } },
+	{ .mic = { 0 }, .dac = 512, .port = 0xFF, .name = "DMR CHIP TONE - NO TALK", .tone = 9, .rfmode = 4 },
+	{ .mic = { 0 }, .dac = 512, .port = 0xFF, .name = "DMR CHIP VOICE - TALK", .tone = 0, .rfmode = 4 },
+	{ .mic = { 0 }, .dac = 512, .r30 = 0x6046, .r3a = 0x40C3, .port = 0xFF, .name = "DMR TONE TO RF - NO TALK",
+	  .tone = 9, .rfmode = 4 },
 };
 #define N_STEPS		((uint16_t)(sizeof(table) / sizeof(table[0])))
 
@@ -93,11 +98,32 @@ static struct {
 	uint16_t sec;
 } keylog[LOG_MAX];
 static uint16_t n_keys;
+static uint8_t meter_min, meter_max;	// the RF chip's mic level (0x1A[7:0]) while the PTT is held
+static uint32_t meter_sum, meter_n;
+#define TRACE_MAX	200u
+static uint8_t trace[TRACE_MAX];	// the first key's mic levels, one per poll (20 ms), for the debug link
+static uint16_t trace_n;
+static uint8_t step_mic_min[8], step_mic_max[8], step_txd_min[8], step_txd_max[8];	// per step, in transmit
 static uint8_t markbits[(N_STEPS + 7u) / 8u];
 
 static void apply(uint16_t i)
 {
 	step_get(i, &cur);
+	d878uv_modem_fm_tx_tone(cur.tone);
+	d878uv_bench_rfmode(cur.rfmode);
+	d878uv_bench_rf_writes(cur.wr, cur.wv, cur.nw);
+	d878uv_modem_fm_tx_extra((uint8_t)cur.extra);
+	if (cur.bypass != 0u) {
+		(void)d878uv_modem_codec_write(0, 0x56, 0x00);	// the left AGC off: 0x3B applies
+		(void)d878uv_modem_codec_write(1, 0x34, 0x80);	// IN1L, the microphone
+		(void)d878uv_modem_codec_write(1, 0x3B, 0x28);	// 20 dB
+		(void)d878uv_modem_codec_write(1, 0x18, 0x00);	// MAL at 0 dB
+		(void)d878uv_modem_codec_write(1, 0x09, 0x3F);	// HPL, HPR, LOL, LOR, MAL, MAR powered
+		(void)d878uv_modem_codec_write(1, 0x0E, 0x0A);	// LOL: the left DAC and MAL
+		if (cur.bypass == 2u) {
+			(void)d878uv_modem_codec_write(1, 0x0C, 0x0A);	// HPL: the left DAC and MAL
+		}
+	}
 	d878uv_bench_mic(cur.mic);
 	d878uv_bench_agc(cur.agc, cur.agc_max);
 	d878uv_bench_floating(cur.floating);
@@ -106,7 +132,9 @@ static void apply(uint16_t i)
 		d878uv_bench_dac(cur.dac);
 	}
 	d878uv_bench_rf(cur.r30, cur.r3a);
-	(void)d878uv_modem_codec_write(1, 0x33, cur.mic[0]);	// the bias now, so the mic has settled by the key
+	if (cur.mic[1] != 0u) {
+		(void)d878uv_modem_codec_write(1, 0x33, cur.mic[0]);	// the bias now, so the mic has settled by the key
+	}
 	if (cur.port != 0xFFu) {
 		gd32_gpio_t *g = ports[cur.port];
 		volatile uint32_t *c = cur.pin < 8u ? &g->CTL0 : &g->CTL1;
@@ -222,7 +250,7 @@ static const char *instruction(void)
 	switch (b.phase) {
 	case BP_PICK_KEY: return "PRESS THE KEY\nABOVE PTT";
 	case BP_LISTEN: return "PLAY TONE AT MIC\nLISTEN. STOP TONE\nTHEN PRESS NEXT";
-	case BP_KEY: return "PTT: PARROT TEST\n1 2 3 4 5\nTOP=NEXT";
+	case BP_KEY: return "PTT 2S AS ABOVE\nHEARD ON 7900?\nLOWER=YES TOP=NEXT";
 	case BP_RECORD: return "PLAY TONE NOW\nPRESS NEXT TO STOP";
 	case BP_PLAYBACK: return "STOP TONE\nPLAYING BACK...";
 	case BP_PLAY_DONE: return "PLAY DONE\nPRESS NEXT";
@@ -301,6 +329,38 @@ static void bench_task(void *arg)
 				n_keys++;
 			}
 		}
+		if (ptt) {
+			uint32_t v = 0;
+			if (d878uv_chip_reg(0, 0, 0x1A, &v, false)) {
+				uint8_t m = (uint8_t)(v & 0xFFu);
+				uint8_t t = (uint8_t)((v >> 8) & 0xFFu);
+				if (b.step < 8u && m > 20u) {	// in transmit (the meter rests at 14 in receive)
+					if (m > step_mic_max[b.step]) {
+						step_mic_max[b.step] = m;
+					}
+					if (step_mic_min[b.step] == 0u || m < step_mic_min[b.step]) {
+						step_mic_min[b.step] = m;
+					}
+					if (t > step_txd_max[b.step]) {
+						step_txd_max[b.step] = t;
+					}
+					if (step_txd_min[b.step] == 0u || t < step_txd_min[b.step]) {
+						step_txd_min[b.step] = t;
+					}
+				}
+				if (meter_n == 0u || m < meter_min) {
+					meter_min = m;
+				}
+				if (m > meter_max) {
+					meter_max = m;
+				}
+				meter_sum += m;
+				meter_n++;
+				if (trace_n < TRACE_MAX) {
+					trace[trace_n++] = m;
+				}
+			}
+		}
 		uint8_t k = keys_down();
 		if (held == 0u && (k == 1u || k == 2u)) {
 			held = k;
@@ -349,6 +409,20 @@ bool d878uv_bench_line(uint8_t k, char *buf, uint8_t len)
 	char *p = buf, *end = buf + len - 8;
 	if (k == 0u) {
 		const char *h = "bench marks:";
+		if (meter_n != 0u) {
+			const char *m = "meter min ";
+			while (*m) {
+				*p++ = *m++;
+			}
+			put_u(&p, end, meter_min);
+			*p++ = ' ';
+			put_u(&p, end, meter_max);
+			*p++ = ' ';
+			put_u(&p, end, meter_sum / meter_n);
+			*p++ = ' ';
+			put_u(&p, end, meter_n);
+			*p++ = ' ';
+		}
 		while (*h) {
 			*p++ = *h++;
 		}
@@ -363,7 +437,44 @@ bool d878uv_bench_line(uint8_t k, char *buf, uint8_t len)
 	}
 	uint16_t first = (uint16_t)((k - 1u) * 5u);
 	if (first >= n_keys) {
-		return false;
+		// Then each step's transmit levels, then the first key's mic level trace, 12 readings a line
+		uint16_t key_lines = (uint16_t)((n_keys + 4u) / 5u);
+		uint16_t lv = (uint16_t)(k - 1u - key_lines);
+		if (lv < N_STEPS && lv < 8u) {	// each step's transmit levels
+		uint8_t i = (uint8_t)lv;
+		const char *h = "levels step ";
+		while (*h) {
+			*p++ = *h++;
+		}
+		put_u(&p, end, i + 1u);
+		*p++ = ':';
+		*p++ = ' ';
+		put_u(&p, end, step_mic_min[i]);
+		*p++ = '-';
+		put_u(&p, end, step_mic_max[i]);
+		*p++ = ' ';
+		*p++ = 't';
+		put_u(&p, end, step_txd_min[i]);
+		*p++ = '-';
+		put_u(&p, end, step_txd_max[i]);
+		*p = '\0';
+		return true;
+	}
+		uint16_t nlv = N_STEPS < 8u ? N_STEPS : 8u;
+		uint16_t t0 = (uint16_t)((lv - nlv) * 12u);
+		if (t0 >= trace_n) {
+			return false;
+		}
+		const char *h = "trace:";
+		while (*h) {
+			*p++ = *h++;
+		}
+		for (uint16_t i = t0; i < trace_n && i < t0 + 12u; i++) {
+			*p++ = ' ';
+			put_u(&p, end, trace[i]);
+		}
+		*p = '\0';
+		return true;
 	}
 	const char *h = "bench keys:";
 	while (*h) {

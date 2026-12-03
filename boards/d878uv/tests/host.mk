@@ -83,3 +83,11 @@ d878uvRfGpioTest: $(HERE)d878uvRfGpioTest.c $(HERE)../rf_gpio.h
 
 run-boards:: d878uvRfGpioTest
 	./d878uvRfGpioTest
+
+# FM transmit on the AT1846S (rf_fm_tx.h)
+TESTS   += d878uvFmTxTest
+d878uvFmTxTest: $(HERE)d878uvFmTxTest.c $(HERE)../rf_fm_tx.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvFmTxTest
+	./d878uvFmTxTest

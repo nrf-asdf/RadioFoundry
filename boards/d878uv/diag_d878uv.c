@@ -86,6 +86,22 @@ bool d878uv_diag_line(uint8_t i, char *buf, uint8_t len)
 		put_x(&o, d878uv_rf_flags(), 4);
 		put(&o, " sct boot=");
 		put(&o, d878uv_modem_booting() ? "running" : r < sizeof(names) / sizeof(names[0]) ? names[r] : "?");
+		uint8_t have, list, done, last_id;
+		int8_t last;
+		uint16_t runs;
+		d878uv_modem_analog_rec(&have, &list, &done, &last, &last_id, &runs);
+		// The analog set-up: the state it has, the list last run, fields answered, the last field and its end, runs
+		put(&o, " an ");
+		put_u(&o, have);
+		put(&o, "/");
+		put_u(&o, list);
+		put(&o, "/");
+		put_u(&o, done);
+		put(&o, " x");
+		put_x(&o, last_id, 2);
+		put(&o, last > 0 ? " ok" : last == 0 ? " to" : " no");
+		put(&o, " r");
+		put_u(&o, runs);
 	} else if (i == 3) {
 		// The modem's own counters, as the family's other board shows them: carrier readies, frames reported and
 		// those after an FEC error, NAKs, restarts, calls it couldn't play (uns), playback blocks

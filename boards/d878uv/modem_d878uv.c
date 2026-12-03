@@ -309,20 +309,93 @@ static void on_packet(const uint8_t *pkt, uint16_t len, void *ctx)
 // (de-emphasis, its filters), the codec's HPL, PE0 (owner, 2026-12-02: voice; with the baseband idle, nothing)
 typedef struct {
 	uint8_t id, n;
-	uint8_t d[3];
+	uint8_t d[12];
 	uint16_t wait_ms;
+	uint8_t type;		// the packet TYPE (0 control)
 } analog_field_t;
 
 static const analog_field_t analog_fm[] = {
-	{ 0x10, 1, { 16 }, 3500 },		// VOCODER_SEL: up to 3 s to answer (modem-sct.md 2)
-	{ 0x1A, 1, { 128 }, FIELD_WAIT_MS },	// PROCESS_MODE
-	{ 0x18, 3, { 0x01, 0x00, 0x00 }, FIELD_WAIT_MS },	// WORK_MODE receive
-	{ 0x19, 1, { 1 }, FIELD_WAIT_MS },	// CARRIER_READY
+	{ 0x10, 1, { 16 }, 3500, SCT_TYPE_CONTROL },		// VOCODER_SEL: up to 3 s to answer (modem-sct.md 2)
+	{ 0x1A, 1, { 128 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },	// PROCESS_MODE
+	{ 0x18, 3, { 0x01, 0x00, 0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },	// WORK_MODE receive
+	{ 0x19, 1, { 1 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },	// CARRIER_READY
 };
 static const analog_field_t analog_dmr[] = {
-	{ 0x10, 1, { 4 }, 3500 },
-	{ 0x1A, 1, { 2 }, FIELD_WAIT_MS },
+	{ 0x10, 1, { 4 }, 3500, SCT_TYPE_CONTROL },
+	{ 0x1A, 1, { 2 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },
 };
+// FM transmit (the transmit plan's Task 7), the Packet Interface document's analog voice call, transmitter side (its
+// 2.5.3.2 and 2.5.3.4): from analog receive, WORK_MODE transmit, then DMR_CALL_START; the end CALL_STOP, then back to
+// receive as analog_fm leaves it. WORK_MODE's last byte is its debug mode: 9 sends a 1031 Hz test tone instead of the
+// microphone (a bench switch, d878uv_modem_fm_tx_tone)
+static analog_field_t analog_fm_tx[11];
+static uint8_t analog_fm_tx_n;
+static uint8_t fm_tx_debug;	// WORK_MODE's debug byte (bench)
+static uint8_t fm_tx_extra;	// bench: 1 CALL_START for DMR_CALL_START, 2 ANALOG_CONFIG, 4 DC_OFFSET, 8 MOD_GAIN first
+static const analog_field_t f_analog_config = { 0x3C, 11, { 0x02, 0x08, 0x00, 0x10, 0x00, 0x10, 0x00, 0x10, 0x00, 0x08,
+							  0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };	// the defaults
+static const analog_field_t f_dc_offset = { 0x39, 12, { 0, 0, 0, 0, 0, 0, 0, 0, 0x08, 0x00, 0x08, 0x00 }, FIELD_WAIT_MS,
+					   SCT_TYPE_CONTROL };	// no offsets, both DAC gains 0 dB (the defaults)
+static const analog_field_t f_mod_gain = { 0x2C, 2, { 0x0C, 0x60 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };	// as UHF DMR
+static const analog_field_t f_work_tx = { 0x18, 3, { 0x02, 0x00, 0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
+// Analog receive holds CARRIER_READY at 1 (its audio needs it, session 47); a transmission drops it first, as the DMR
+// engine does: with it up the chip took the transmit fields and sent nothing (2026-12-03)
+static const analog_field_t f_carrier_off = { 0x19, 1, { 0 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
+// Bench (fm_tx_extra 16): the analog vocoder and process mode again just before the transmission: VOCODER_SEL reads 4
+// in analog receive even right after a write of 16 (2026-12-03); it answers in about 0.1 s
+static const analog_field_t f_voc_analog = { 0x10, 1, { 16 }, 3500, SCT_TYPE_CONTROL };
+static const analog_field_t f_proc_analog = { 0x1A, 1, { 128 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
+// Bench (fm_tx_extra 32/64/128): the rest of the Packet Interface's analog transmit (its 2.5.3.2): ANALOG_SUBAUDIO
+// (no CTCSS/DCS, the standard set: its defaults) before the call start; WORK_MODE full duplex; PROCESS_MODE 131
+static const analog_field_t f_subaudio = { 0x26, 2, { 0x40, 0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
+static const analog_field_t f_proc_auto = { 0x1A, 1, { 131 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
+static const analog_field_t f_dmr_call_start = { 0x78, 0, { 0 }, FIELD_WAIT_MS, SCT_TYPE_DMR };
+static const analog_field_t f_call_start = { 0x20, 1, { 0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
+
+static void fm_tx_list(void)
+{
+	uint8_t n = 0;
+	if (fm_tx_extra & 16u) {
+		analog_fm_tx[n++] = f_voc_analog;
+	}
+	if (fm_tx_extra & 128u) {
+		analog_fm_tx[n++] = f_proc_auto;
+	} else if (fm_tx_extra & 16u) {
+		analog_fm_tx[n++] = f_proc_analog;
+	}
+	analog_fm_tx[n++] = f_carrier_off;
+	if (fm_tx_extra & 2u) {
+		analog_fm_tx[n++] = f_analog_config;
+	}
+	if (fm_tx_extra & 4u) {
+		analog_fm_tx[n++] = f_dc_offset;
+	}
+	if (fm_tx_extra & 8u) {
+		analog_fm_tx[n++] = f_mod_gain;
+	}
+	analog_fm_tx[n] = f_work_tx;
+	analog_fm_tx[n].d[0] = (fm_tx_extra & 64u) ? 0x03u : 0x02u;	// full duplex or transmit
+	analog_fm_tx[n++].d[2] = fm_tx_debug;
+	if (fm_tx_extra & 32u) {
+		analog_fm_tx[n++] = f_subaudio;
+	}
+	analog_fm_tx[n++] = (fm_tx_extra & 1u) ? f_call_start : f_dmr_call_start;
+	analog_fm_tx_n = n;
+}
+static const analog_field_t analog_fm_rx[] = {
+	{ 0x21, 0, { 0 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },			// CALL_STOP
+	{ 0x18, 3, { 0x01, 0x00, 0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },	// WORK_MODE receive
+	{ 0x19, 1, { 1 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },			// CARRIER_READY
+};
+static volatile bool fm_tx_want;
+// The analog set-up's record for the debug link (diag): per list switch, how far it got and how the last field ended
+static struct {
+	uint8_t list_id;	// the list last run: 0 DMR, 1 FM receive, 2 FM transmit, 3 back from FM transmit
+	uint8_t done;		// fields answered in it
+	int8_t last;		// the last field's end: 1 answered, 0 timed out, -1 refused
+	uint8_t last_id;	// its ID
+	uint16_t runs;
+} arec;
 
 #define ANALOG_RETRY_MS	500u
 static struct {
@@ -336,7 +409,7 @@ static struct {
 static bool analog_begin(uint32_t now)
 {
 	const analog_field_t *f = &as.list[as.i];
-	if (!sct_dmr_field_begin(0, f->id, f->d, f->n, false)) {
+	if (!sct_dmr_field_begin(f->type, f->id, f->d, f->n, false)) {
 		return false;	// the engine has a packet of its own out: next pass
 	}
 	as.at = now;
@@ -358,15 +431,33 @@ static void analog_release(uint32_t now, bool done)
 static void analog_step(uint32_t now)
 {
 	if (!as.busy) {
-		int8_t want = analog_want;
+		// 0 DMR, 1 FM receive, 2 FM transmit (only from FM receive)
+		int8_t want = analog_want == 1 && fm_tx_want ? 2 : analog_want;
+		if (want == 2 && analog_have != 1 && analog_have != 2) {
+			want = 1;	// into analog receive first
+		}
 		if (want < 0 || want == analog_have || (int32_t)(now - as.next_ms) < 0 ||
 		    xSemaphoreTake(field_lock, 0) != pdTRUE) {
 			return;
 		}
 		as.target = want;
-		as.list = want ? analog_fm : analog_dmr;
-		as.count = want ? (uint8_t)(sizeof(analog_fm) / sizeof(analog_fm[0]))
-				: (uint8_t)(sizeof(analog_dmr) / sizeof(analog_dmr[0]));
+		arec.runs++;
+		arec.done = 0;
+		arec.list_id = (uint8_t)(want == 1 && analog_have == 2 ? 3 : want);
+		if (want == 2) {
+			fm_tx_list();
+			as.list = analog_fm_tx;
+			as.count = analog_fm_tx_n;
+		} else if (want == 1 && analog_have == 2) {
+			as.list = analog_fm_rx;
+			as.count = (uint8_t)(sizeof(analog_fm_rx) / sizeof(analog_fm_rx[0]));
+		} else if (want == 1) {
+			as.list = analog_fm;
+			as.count = (uint8_t)(sizeof(analog_fm) / sizeof(analog_fm[0]));
+		} else {
+			as.list = analog_dmr;
+			as.count = (uint8_t)(sizeof(analog_dmr) / sizeof(analog_dmr[0]));
+		}
 		as.i = 0;
 		if (!analog_begin(now)) {
 			analog_release(now, false);
@@ -377,15 +468,20 @@ static void analog_step(uint32_t now)
 	int r = sct_dmr_field_poll(NULL, 0, &got);
 	if (r == 0) {
 		if (now - as.at >= as.list[as.i].wait_ms) {
+			arec.last = 0;
+			arec.last_id = as.list[as.i].id;
 			sct_dmr_field_cancel();
 			analog_release(now, false);
 		}
 		return;
 	}
+	arec.last = r < 0 ? -1 : 1;
+	arec.last_id = as.list[as.i].id;
 	if (r < 0) {
 		analog_release(now, false);
 		return;
 	}
+	arec.done++;
 	if (++as.i >= as.count) {
 		analog_release(now, true);
 	} else if (!analog_begin(now)) {
@@ -398,6 +494,40 @@ static void analog_step(uint32_t now)
 void d878uv_modem_analog(bool on)
 {
 	analog_want = on ? 1 : 0;
+}
+
+// FM transmit through the baseband (on) and back to analog receive; the modem task sets it, doesn't wait
+void d878uv_modem_fm_tx(bool on)
+{
+	fm_tx_want = on;
+}
+
+// Bench: WORK_MODE's debug byte on the next FM transmissions (Packet Interface Table 1-22): 0 the microphone, 1 a
+// fixed 1000 Hz sine on the mod port, 9 a 1031 Hz test tone in place of the microphone
+void d878uv_modem_fm_tx_tone(uint8_t debug)
+{
+	fm_tx_debug = debug;
+}
+
+// Bench: fields sent before the next FM transmissions (fm_tx_extra)
+void d878uv_modem_fm_tx_extra(uint8_t mask)
+{
+	fm_tx_extra = mask;
+}
+
+bool d878uv_modem_fm_tx_on(void)
+{
+	return analog_have == 2;
+}
+
+void d878uv_modem_analog_rec(uint8_t *have, uint8_t *list, uint8_t *done, int8_t *last, uint8_t *last_id, uint16_t *runs)
+{
+	*have = (uint8_t)analog_have;
+	*list = arec.list_id;
+	*done = arec.done;
+	*last = arec.last;
+	*last_id = arec.last_id;
+	*runs = arec.runs;
 }
 
 static void modem_task(void *arg)
