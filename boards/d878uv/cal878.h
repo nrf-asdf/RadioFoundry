@@ -8,6 +8,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <string.h>
 
 #define CAL878_ADDR		0x02F60000u	// the block's NAND byte address
@@ -56,6 +57,24 @@ static inline bool cal878_parse(const uint8_t *head, uint32_t len, const uint8_t
 	}
 	out->valid = memcmp(mark, valid_mark, sizeof(valid_mark)) == 0;
 	return true;
+}
+
+// PA4's DAC for a transmit power level (0 Low .. 3 Turbo) at hz: the level's table byte at hz's MHz, << 4 (the DAC is
+// 12 bits, the table 8; the scaling the family's other board uses, and the Low level at 433 MHz, 0x3C << 4 = 960, is
+// where the PA's output measured as expected, transmit session 52). UHF 400-520 MHz, VHF 136-174 MHz; 0 when the block
+// is missing or invalid, the level unknown or hz outside both tables: the caller doesn't transmit then
+static inline uint16_t cal878_dac(const cal878_t *c, uint32_t hz, uint8_t level)
+{
+	if (c == NULL || !c->valid || level >= CAL878_LEVELS) {
+		return 0;
+	}
+	if (hz >= 400000000u && hz < 400000000u + CAL878_UHF_LEN * 1000000u) {
+		return (uint16_t)(c->uhf[level][(hz - 400000000u) / 1000000u] << 4);
+	}
+	if (hz >= 136000000u && hz < 136000000u + CAL878_VHF_LEN * 1000000u) {
+		return (uint16_t)(c->vhf[level][(hz - 136000000u) / 1000000u] << 4);
+	}
+	return 0;
 }
 
 #endif

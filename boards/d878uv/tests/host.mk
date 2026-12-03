@@ -91,3 +91,11 @@ d878uvFmTxTest: $(HERE)d878uvFmTxTest.c $(HERE)../rf_fm_tx.h
 
 run-boards:: d878uvFmTxTest
 	./d878uvFmTxTest
+
+# The transmit power from the calibration (cal878.h, cal878_dac)
+TESTS   += d878uvTxPowerTest
+d878uvTxPowerTest: $(HERE)d878uvTxPowerTest.c $(HERE)../cal878.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvTxPowerTest
+	./d878uvTxPowerTest

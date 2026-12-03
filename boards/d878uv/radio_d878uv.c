@@ -253,11 +253,20 @@ static void pa_dac(bool on, uint16_t v)
 static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_tone)
 {
 	(void)bw;
-	(void)power;
 	(void)tx_tone;
 	if (!rf_ok || !txg_may_key(D878UV_TX_BENCH, board_in_band(hz, true), board_in_band(hz, false))) {
 		return false;
 	}
+#if D878UV_TX_BENCH
+	// The PA drive: the calibration's value for the power level at hz (cal878.h), or the bench's override; none, no key
+	uint16_t drive = txg_drive(bench_dac, cal878_dac(d878uv_cal(), hz, power), D878UV_TX_FULL_POWER);
+	if (drive == 0u) {
+		tx_refused++;
+		return false;
+	}
+#else
+	(void)power;
+#endif
 	keyed_ms = hal_millis();
 	tx_hz = hz;
 	if (D878UV_TX_DRY) {
@@ -286,7 +295,7 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 		mcu_pin_out(PIN_RF_SAFE_PE6, false, false);	// the gate's
 		mcu_pin_out(PIN_RF_SAFE_PC4, true, false);
 		pa_dac(true, 0);
-		burst_arm(bench_dac);
+		burst_arm(drive);
 		uint16_t dctl = 0;
 		tx_last_on = at1846s_read(&rf, 0, 0x30, &dctl) && (dctl & (1u << 6)) != 0;
 		tx_keys++;
@@ -325,7 +334,7 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 	tx_last_ms = keyed_ms;
 	mcu_pin_out(PIN_RF_SAFE_PC4, true, false);
 	mcu_pin_out(PIN_RF_SAFE_PE6, true, false);
-	pa_dac(true, bench_dac);
+	pa_dac(true, drive);
 	keyed = true;
 	return true;
 #else

@@ -23,10 +23,24 @@
 
 // The bench's power DAC (PA4, 12 bits) never past this until the transmit plan's power task: the owner skipped the
 // stock reference, so power steps up from 0 and stops at the first clear reading on the measuring radio
+#ifndef D878UV_TX_FULL_POWER
+#define D878UV_TX_FULL_POWER	0	// 1: the power-level build, the calibration's levels uncapped (the owner's go-ahead)
+#endif
 #define TXG_BENCH_DAC_MAX	960u	// the calibration's Low level at 433 MHz (0x3C << 4), the owner's choice (512 was below the PA's turn-on)
 static inline uint16_t txg_bench_dac(uint32_t want)
 {
 	return (uint16_t)(want > TXG_BENCH_DAC_MAX ? TXG_BENCH_DAC_MAX : want);
+}
+
+// The drive for a key-up: the debug link's bench override when set, else the calibration's value for the power level
+// (cal878_dac; 0 refuses the key). Capped at TXG_BENCH_DAC_MAX in a bench build; full: the power-level build
+// (D878UV_TX_FULL_POWER, the owner's go-ahead for keys above Low), where only the override stays capped
+static inline uint16_t txg_drive(uint16_t bench_override, uint16_t cal, bool full)
+{
+	if (bench_override != 0u) {
+		return txg_bench_dac(bench_override);
+	}
+	return full ? cal : txg_bench_dac(cal);
 }
 
 // The key-up made at keyed_ms has run its limit by now_ms (the millisecond counter may wrap between them)
