@@ -56,7 +56,7 @@ to listen for. One clear message, then "go".
 | `bench step S phase P keys K` | Where the run is |
 | `bench marks: 3 7` | The steps marked "heard it" |
 | `bench keys: 1@59 1@65 2@75` | Each key as step@uptime-seconds. Compare `t=` at the top of `diag` with the clock to get UTC |
-| `levels N: mic A-B tx C-D` | The AT1846S's mic level (0x1A[7:0]) and TX-path level (0x1A[15:8]) while step N transmitted, 0.5 dB units |
+| `levels N: mic A-B tx C-D pa P` | The AT1846S's mic level (0x1A[7:0]) and TX-path level (0x1A[15:8]) while step N transmitted, 0.5 dB units; the PA drive its last key used |
 | `trace: …` | The first key's mic level, one reading every 20 ms: speech shows as rises and falls, silence stays flat |
 
 ## 3. Writing a run
@@ -68,11 +68,12 @@ A run is the `table[]` in `bench_d878uv.c`. Each step:
 | `name` | What the operator reads. Say what to do |
 | `kind` | `BENCH_PTT` (the operator keys) or `BENCH_LISTEN` (only listens) |
 | `dac` | The PA drive from this step on (0: as set) |
+| `power` | The power level from this step on, 1 Low to 4 Turbo (0: as set) |
 | `codec[]`, `nc` | Codec writes (page, register, value), when the step starts and at each DMR key's start |
 | `rf_reg[]`, `rf_val[]`, `nr` | AT1846S writes as each key starts, put back as read when it ends |
 | `port`, `pin`, `level` | An MCU line driven for the step, put back after (`port` 0xFF: none) |
 
-Example, the FM check now in the table:
+Example, the FM check of session 55:
 
 ```c
 { .name = "RF TONE - NO TALK", .kind = BENCH_PTT, .dac = 512, .nr = 4,

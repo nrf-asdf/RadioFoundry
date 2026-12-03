@@ -45,6 +45,7 @@ typedef struct {
 	const char *name;
 	uint8_t kind;			// BENCH_PTT: the operator keys; BENCH_LISTEN: only listens
 	uint16_t dac;			// the PA drive (0: as set over the debug link, chip 9)
+	uint8_t power;			// the power level from this step on, 1 Low .. 4 Turbo (0: as set)
 	uint8_t nc;
 	sct_codec_write_t codec[STEP_CODEC_MAX];	// page, register, value
 	uint8_t nr;
@@ -55,16 +56,16 @@ typedef struct {
 	uint8_t level;
 } step_t;
 
-// ---- The run: FM voice transmit, the check (session 55) ----------------------------------------------------------------
-// The radio on an FM channel, a receiver known to work on the same frequency, the USB cable out. The AT1846S's internal
-// tone (programming guide 1.4: 0x35 the frequency x 10, 0x3A[14:12] 001, 0x79[15:14] 11, 0x41[6:0] 5) proves its
-// modulator reaches the air; then the voice as every FM key sends it (rf_fm_tx.h). Replace the table for another run;
-// keep the runs worth repeating in docs/testing/bench-runner.md
+// ---- The run: the calibrated power levels (the transmit plan's Task 8) ----------------------------------------------------
+// A power-level build (D878UV_TX_FULL_POWER=1, the bench override at 0): each key at the calibration's drive for its
+// level, measured on a receiver's S-meter. Low last again, to show the reading came back. The FM check of session 55
+// (the AT1846S's internal tone, then the voice) is in docs/testing/bench-runner.md
 static const step_t table[] = {
-	{ .name = "RF TONE - NO TALK", .kind = BENCH_PTT, .dac = 512, .nr = 4,
-	  .rf_reg = { 0x35, 0x79, 0x3A, 0x41 }, .rf_val = { 10000, 0xD932, 0x10C3, 0x4405 }, .port = 0xFF },
-	{ .name = "FM VOICE - TALK", .kind = BENCH_PTT, .dac = 512, .port = 0xFF },
-	{ .name = "FM SILENT - NO TALK", .kind = BENCH_PTT, .dac = 512, .port = 0xFF },
+	{ .name = "LOW - PTT 2 S", .kind = BENCH_PTT, .power = 1, .port = 0xFF },
+	{ .name = "MID - PTT 2 S", .kind = BENCH_PTT, .power = 2, .port = 0xFF },
+	{ .name = "HIGH - PTT 2 S", .kind = BENCH_PTT, .power = 3, .port = 0xFF },
+	{ .name = "TURBO - PTT 2 S", .kind = BENCH_PTT, .power = 4, .port = 0xFF },
+	{ .name = "LOW AGAIN - PTT 2 S", .kind = BENCH_PTT, .power = 1, .port = 0xFF },
 };
 #define N_STEPS		((uint16_t)(sizeof(table) / sizeof(table[0])))
 
@@ -88,6 +89,7 @@ static struct {
 static uint16_t n_keys;
 static uint8_t markbits[(N_STEPS + 7u) / 8u];
 static uint8_t mic_min[LEVEL_STEPS], mic_max[LEVEL_STEPS], txd_min[LEVEL_STEPS], txd_max[LEVEL_STEPS];
+static uint16_t pa[LEVEL_STEPS];	// the PA drive the step's last key used
 static uint8_t trace[TRACE_MAX];
 static uint16_t trace_n;
 
@@ -101,6 +103,14 @@ static void apply(uint16_t i)
 	d878uv_bench_rf_writes(s->rf_reg, s->rf_val, s->nr);
 	if (s->dac != 0u) {
 		d878uv_bench_dac(s->dac);
+	}
+	if (s->power != 0u) {
+		radio_view_t v;
+		radio_get_view(&v);
+		int d = (int)(s->power - 1u) - (int)v.power;
+		if (d != 0) {
+			radio_req_power((int8_t)d);	// one step of the exact difference: never through the wrap
+		}
 	}
 	if (s->port != 0xFFu) {
 		gd32_gpio_t *g = ports[s->port];
@@ -139,6 +149,7 @@ static void record_levels(void)
 	}
 	if (b.step < LEVEL_STEPS) {
 		uint8_t i = (uint8_t)b.step;
+		pa[i] = d878uv_tx_last_drive();
 		mic_min[i] = mic_min[i] == 0u || m < mic_min[i] ? m : mic_min[i];
 		mic_max[i] = m > mic_max[i] ? m : mic_max[i];
 		txd_min[i] = txd_min[i] == 0u || t < txd_min[i] ? t : txd_min[i];
@@ -383,7 +394,7 @@ static void put_s(char **p, char *end, const char *s)
 }
 
 // Diag lines: the marked steps (1-based); the key log, 5 keys a line as step@uptime-seconds; each step's levels in
-// transmit as "levels <step>: mic <min>-<max> tx <min>-<max>"; the first key's mic level trace, 12 readings a line
+// transmit as "levels <step>: mic <min>-<max> tx <min>-<max> pa <drive>"; the first key's mic level trace, 12 readings a line
 bool d878uv_bench_line(uint8_t k, char *buf, uint8_t len)
 {
 	char *p = buf, *end = buf + len - 8;
@@ -418,6 +429,8 @@ bool d878uv_bench_line(uint8_t k, char *buf, uint8_t len)
 		put_u(&p, end, txd_min[i]);
 		*p++ = '-';
 		put_u(&p, end, txd_max[i]);
+		put_s(&p, end, " pa ");
+		put_u(&p, end, pa[i]);
 	} else {
 		uint16_t t0 = (uint16_t)((k - 1u - key_lines - level_lines) * 12u);
 		if (t0 >= trace_n) {

@@ -225,6 +225,7 @@ static uint32_t keyed_ms;
 // whether the chip read back in transmit
 static uint32_t tx_keys, tx_refused, tx_last_ms, tx_last_len_ms;
 static bool tx_last_on;
+static uint16_t tx_last_drive;	// the last key-up's PA drive (PA4's DAC word)
 
 #if D878UV_TX_BENCH
 // The bench's PA level: PA4's DAC word, set through the debug link (chip 9) and capped (txguard.h); 0 until set
@@ -296,6 +297,7 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 		mcu_pin_out(PIN_RF_SAFE_PC4, true, false);
 		pa_dac(true, 0);
 		burst_arm(drive);
+		tx_last_drive = drive;
 		uint16_t dctl = 0;
 		tx_last_on = at1846s_read(&rf, 0, 0x30, &dctl) && (dctl & (1u << 6)) != 0;
 		tx_keys++;
@@ -335,6 +337,7 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 	mcu_pin_out(PIN_RF_SAFE_PC4, true, false);
 	mcu_pin_out(PIN_RF_SAFE_PE6, true, false);
 	pa_dac(true, drive);
+	tx_last_drive = drive;
 	keyed = true;
 	return true;
 #else
@@ -507,6 +510,11 @@ void d878uv_tx_log(uint32_t *keys, uint32_t *refused, uint32_t *last_ms, uint32_
 	*last_ms = tx_last_ms;
 	*len_ms = tx_last_len_ms;
 	*chip_on = tx_last_on;
+}
+
+uint16_t d878uv_tx_last_drive(void)
+{
+	return tx_last_drive;
 }
 
 uint32_t d878uv_burst_edges(void)
