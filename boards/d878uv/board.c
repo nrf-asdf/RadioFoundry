@@ -27,7 +27,7 @@ static const char *const power_names[] = { "Low", "Mid", "High", "Turbo" };
 
 // The front keys as printed. P1 and P2 take QUICK and CONTEXT; MENU confirms (held: the key lock), EXIT goes back. PF1-PF3
 // are the side keys (Settings > Keys): Monitor, dual watch (PF2, the bottom key below PTT: press the other channel,
-// hold on / off, as the D578's A/B key; the owner's choice, 2026-12-04), VFO/channel by default
+// hold on / off, the owner's choice, 2026-12-04), VFO/channel by default
 static const keymap_entry_t keymap[] = {
 	{ KEY_P1, ACT_QUICK, ACT_ZONE_UP, false, false, 0 },
 	{ KEY_P2, ACT_CONTEXT, ACT_CONTEXT, false, false, 0 },
