@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include "audio/sample_tap/sample_tap.h"
+#include "audio/tone_synth/tone_synth.h"
 
 static int failures, checks;
 
@@ -52,11 +53,44 @@ int main(void)
 			check(got == want, "dac", s, dac_gains[g], got, want);
 		}
 	}
+	// The tones (sample_tap_tones): DTMF's pair at peaks 39 and 63 through the same output gives the duty the board's
+	// own handler wrote (128 plus the two sines), and the board's rate (core clock / 4592) gives back its period of 4592
+	// clocks at 120 MHz, so the tone steps are the same
+	{
+		sample_tap_out_t t = {.reg = NULL, .min = 1, .max = 255, .center = 128, .gain = 1 << 16};
+		for (uint32_t p = 0; p < 65536u; p += 7u) {
+			uint16_t lo = (uint16_t)p, hi = (uint16_t)(p * 3u + 11u);
+			int32_t sum = tone_sine(lo, 39) + tone_sine(hi, 63);
+			int got = sample_tap_code(&t, sum * 256), want = 128 + sum;
+			check(got == want, "dtmf", (int32_t)p, 1 << 16, got, want);
+		}
+		uint32_t clk = 120000000u, hz = clk / 4592u;
+		check(clk / hz == 4592u, "dtmf period", (int32_t)hz, 0, (int)(clk / hz), 4592);
+	}
 	// AFSK: a sample unit of 256 a duty step (Q24 gain 2^16) puts tone_synth's duty back as it was
 	sample_tap_out_t o = {.reg = NULL, .min = 1, .max = 255, .center = 128, .gain = 1 << 16};
 	for (int32_t d = 1; d <= 255; d++) {
 		int got = sample_tap_code(&o, (d - 128) * 256);
 		check(got == d, "afsk", (d - 128) * 256, 1 << 16, got, d);
+	}
+	// The DMA's readings averaged into the ring: four to a sample, rounded, across the buffer's wrap, a part of four
+	// left for the next call, and a late call that takes both halves
+	{
+		uint16_t dma[16], pcm_buf[64], at = 0, n;
+		adc_pcm_t ring;
+		adc_pcm_init(&ring, pcm_buf, 64, 12, 2048);
+		for (int i = 0; i < 16; i++) {
+			dma[i] = (uint16_t)(100 * i);
+		}
+		n = sample_tap_average(dma, 16, &at, 10, 4, &ring);	// readings 0..9: two samples, 8 and 9 wait
+		check(n == 2 && at == 8, "average count", 10, 4, n, 2);
+		check(pcm_buf[0] == 150 && pcm_buf[1] == 550, "average value", 0, 4, pcm_buf[1], 550);
+		dma[15] = 1501;					// 1200 + 1300 + 1400 + 1501 = 5401: rounds to 1350
+		n = sample_tap_average(dma, 16, &at, 2, 4, &ring);	// 10 more, through the wrap: 8..15, then 0..1 wait
+		check(n == 2 && at == 0, "average wrap", 2, 4, n, 2);
+		check(pcm_buf[2] == 950 && pcm_buf[3] == 1350, "average round", 1501, 4, pcm_buf[3], 1350);
+		n = sample_tap_average(dma, 16, &at, 0, 1, &ring);	// at == to: nothing
+		check(n == 0, "average none", 0, 1, n, 0);
 	}
 	printf("sampleTapTest: %d checks, %d failures\n", checks, failures);
 	return failures != 0;
