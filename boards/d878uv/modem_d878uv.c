@@ -7,12 +7,6 @@
 // screen comes up first
 #include <string.h>
 #include "d878uv.h"
-#ifndef D878UV_MIC_HUNT
-#define D878UV_MIC_HUNT	0
-#endif
-#ifndef D878UV_CODEC_STOCK
-#define D878UV_CODEC_STOCK	0	// bench: none of the board's codec writes, the baseband's own set-up stands
-#endif
 #include "config.h"
 #if CONFIG_DMR	// the whole file
 #include "../anytone_family/hpi_gpio.h"
@@ -76,14 +70,8 @@ static const sct_voice_t voice = {
 	.vocoder = VOICE_VOCODER,
 	.fields = voice_fields,
 	.field_count = sizeof(voice_fields) / sizeof(voice_fields[0]),
-#if D878UV_CODEC_STOCK
-	// Bench (2026-12-03): the codec as the baseband's own set-up leaves it, where the mic was live (session 45)
-	.codec_writes = NULL,
-	.codec_count = 0,
-#else
 	.codec_writes = codec_writes,
 	.codec_count = sizeof(codec_writes) / sizeof(codec_writes[0]),
-#endif
 };
 
 // The DMR start's own fields: DMR_OFFSET (factory default), the squelch's fixed levels and the demodulator's auto
@@ -199,76 +187,28 @@ static const sct_field_t tx_fields[] = {
 	{ SCT_F_MODOUT_CONFIG, sizeof(modout_config), modout_config },
 };
 
-// The microphone for transmit (transmit plan Task 6/7): during a transmission the right channel's inputs (page 1:
-// 0x37 positive, 0x39 negative) and the microphone bias (0x33), IN2R and the common mode again after (codec_rx). The
-// microphone's inputs aren't known: a bench build (D878UV_MIC_HUNT) steps through candidates, one per transmission,
-// for the owner's ear on the parrot's echo. Hunt 1: only IN1R gave anything (faint noises), so hunt 2 pairs it with
-// each negative input, with and without the bias (2026-12-02)
-// Hunts 2-3 (the right channel, 0x37/0x39/0x3C): every call carried sound, 25-35 dB under speech (the hotspot's
-// decode). The shared set-up puts the AGC and IN1L on the left channel (page 0 0x56/0x58, page 1 0x34): hunt 4 the
-// left channel, the right left as receive has it. Page 1: 0x33 bias, 0x34 left positive, 0x36 left negative (common
-// mode), 0x3B left MICPGA gain (0.5 dB steps; bit 7 mutes)
-#if D878UV_MIC_HUNT
-// Hunt 5 (2026-12-03, a 1 kHz tone from a phone beside the radio, the hotspot's decode level per key): the MCU's
-// ADC inputs don't carry the mic, so it's the codec's. Hunts 5-6 (the left channel, USB in and out): settings took
-// effect (hiss or silence, the same per setting both times) but no tone. Hunt 7, by ear with USB out: the right
-// channel, where the baseband's own set-up had the mic (session 45), its receive routing (IN2R, the 4FSK) replaced
-static const uint8_t mic_hunt[][6] = {	// 0x33, 0x34, 0x36 (left), 0x37, 0x39 (right), 0x3C (right gain)
-	{ 0x50, 0x80, 0x40, 0x40, 0x40, 0x28 },	// right: IN1R, 20 dB
-	{ 0x50, 0x80, 0x40, 0x04, 0x40, 0x28 },	// right: IN3R, 20 dB
-	{ 0x50, 0x80, 0x40, 0x01, 0x40, 0x28 },	// right: IN2L, 20 dB
-	{ 0x50, 0x80, 0x40, 0x10, 0x10, 0x28 },	// right: IN2R, IN1L on the negative side (session 47's feedback)
-	{ 0x50, 0x80, 0x40, 0x10, 0x04, 0x28 },	// right: IN2R, IN3R on the negative side
-	{ 0x50, 0x80, 0x40, 0x45, 0x10, 0x28 },	// right: IN1R+IN3R+IN2L, IN1L negative
-	{ 0x50, 0x55, 0x40, 0x45, 0x40, 0x28 },	// both: every input, common mode negative
-};
-static uint8_t mic_hunt_i;
-#endif
+// The microphone (transmit plan Task 6): the shared set-up's left input (IN1L) under its AGC, switched on while
+// transmitting by the AT1846S's GPIO3 (rf_gpio.h); normal builds write nothing to the codec around a transmission. The
+// bench runner (D878UV_BENCH_STEPS, docs/testing/bench-runner.md) sends a step's codec writes at the start of each DMR
+// transmission (the start is where the engine sends codec_tx): the list padded by repeating its last write
 #if D878UV_BENCH_STEPS
-// The bench runner sets the routing per step (d878uv_bench_mic): bias, left +/-, right +/-, left and right gains
-// The left AGC off first (page 0 0x56): with it on, the AGC sets the left gain, not 0x3B (Sicomm's Analog Interface
-// Setup 4.1.2); then both ADCs powered and unmuted
-static sct_codec_write_t mic_tx[12] = { { 0, 0x56, 0x00 }, { 1, 0x33, 0 }, { 1, 0x34, 0x80 }, { 1, 0x36, 0x40 },
-					{ 1, 0x37, 0x10 }, { 1, 0x39, 0x40 }, { 1, 0x3B, 0 }, { 1, 0x3C, 0x14 },
-					{ 0, 0x51, 0xC0 }, { 0, 0x52, 0x00 }, { 0, 0x58, MIC_GAIN }, { 1, 0x3A, 0x00 } };
-static const sct_codec_write_t mic_rx[9] = { { 1, 0x34, 0x80 }, { 1, 0x36, 0x40 }, { 1, 0x37, 0x10 }, { 1, 0x39, 0x40 },
-					     { 1, 0x3B, 0x00 }, { 1, 0x3C, 0x14 }, { 0, 0x58, MIC_GAIN },
-					     { 0, 0x56, 0x80 | MIC_GAIN }, { 1, 0x3A, 0x00 } };
-void d878uv_bench_floating(uint8_t r3a)
+#define BENCH_CODEC_MAX	12
+static sct_codec_write_t bench_codec[BENCH_CODEC_MAX] = { { 1, 0x34, 0x80 } };
+void d878uv_bench_codec(const sct_codec_write_t *w, uint8_t n)
 {
-	mic_tx[11].value = r3a;
-}
-void d878uv_bench_agc(uint8_t r56, uint8_t r58)
-{
-	mic_tx[0].value = r56;
-	mic_tx[10].value = r58;
-}
-void d878uv_bench_mic(const uint8_t v[7])
-{
-	for (int k = 0; k < 7; k++) {
-		mic_tx[k + 1].value = v[k];
+	sct_codec_write_t last = { 1, 0x34, 0x80 };	// the shared set-up's left input: harmless when a step has none
+	for (uint8_t i = 0; i < BENCH_CODEC_MAX; i++) {
+		if (i < n) {
+			last = w[i];
+		}
+		bench_codec[i] = last;
 	}
 }
-#elif D878UV_MIC_HUNT
-static sct_codec_write_t mic_tx[6] = { { 1, 0x33, 0 }, { 1, 0x34, 0 }, { 1, 0x36, 0 }, { 1, 0x37, 0 }, { 1, 0x39, 0 },
-				       { 1, 0x3C, 0 } };
-// Back to the shared set-up's receive routing
-static const sct_codec_write_t mic_rx[5] = { { 1, 0x34, 0x80 }, { 1, 0x36, 0x40 }, { 1, 0x37, 0x10 }, { 1, 0x39, 0x40 },
-					     { 1, 0x3C, 0x14 } };
 #endif
-// Normal builds write nothing around a transmission: the shared set-up's left input (IN1L) and AGC are the
-// microphone's, enabled by the AT1846S's GPIO3 on transmit (rf_gpio.h). The bench builds above vary them
 
 static uint8_t port_tx_fields(const sct_field_t **fields, void *ctx)
 {
 	(void)ctx;
-#if D878UV_MIC_HUNT
-	const uint8_t *h = mic_hunt[mic_hunt_i % (sizeof(mic_hunt) / sizeof(mic_hunt[0]))];
-	for (int k = 0; k < 6; k++) {
-		mic_tx[k].value = h[k];
-	}
-	mic_hunt_i++;
-#endif
 	uint16_t g = d878uv_mod_gain_get();
 	mod_gain[0] = (uint8_t)(g >> 8);
 	mod_gain[1] = (uint8_t)g;
@@ -284,11 +224,9 @@ static const sct_dmr_port_t port = {
 	.rx_settle_ms = 14,
 	.burst_edges = d878uv_burst_edges,
 	.tx_fields = port_tx_fields,
-#if (D878UV_BENCH_STEPS || D878UV_MIC_HUNT) && !D878UV_CODEC_STOCK
-	.codec_tx = mic_tx,
-	.codec_tx_count = sizeof(mic_tx) / sizeof(mic_tx[0]),
-	.codec_rx = mic_rx,
-	.codec_rx_count = sizeof(mic_rx) / sizeof(mic_rx[0]),
+#if D878UV_BENCH_STEPS
+	.codec_tx = bench_codec,
+	.codec_tx_count = BENCH_CODEC_MAX,
 #endif
 	.start_fields = start_fields,
 	.start_count = sizeof(start_fields) / sizeof(start_fields[0]),
@@ -324,73 +262,12 @@ static const analog_field_t analog_dmr[] = {
 	{ 0x10, 1, { 4 }, 3500, SCT_TYPE_CONTROL },
 	{ 0x1A, 1, { 2 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },
 };
-// FM transmit (the transmit plan's Task 7), the Packet Interface document's analog voice call, transmitter side (its
-// 2.5.3.2 and 2.5.3.4): from analog receive, WORK_MODE transmit, then DMR_CALL_START; the end CALL_STOP, then back to
-// receive as analog_fm leaves it. WORK_MODE's last byte is its debug mode: 9 sends a 1031 Hz test tone instead of the
-// microphone (a bench switch, d878uv_modem_fm_tx_tone)
-static analog_field_t analog_fm_tx[11];
-static uint8_t analog_fm_tx_n;
-static uint8_t fm_tx_debug;	// WORK_MODE's debug byte (bench)
-static uint8_t fm_tx_extra;	// bench: 1 CALL_START for DMR_CALL_START, 2 ANALOG_CONFIG, 4 DC_OFFSET, 8 MOD_GAIN first
-static const analog_field_t f_analog_config = { 0x3C, 11, { 0x02, 0x08, 0x00, 0x10, 0x00, 0x10, 0x00, 0x10, 0x00, 0x08,
-							  0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };	// the defaults
-static const analog_field_t f_dc_offset = { 0x39, 12, { 0, 0, 0, 0, 0, 0, 0, 0, 0x08, 0x00, 0x08, 0x00 }, FIELD_WAIT_MS,
-					   SCT_TYPE_CONTROL };	// no offsets, both DAC gains 0 dB (the defaults)
-static const analog_field_t f_mod_gain = { 0x2C, 2, { 0x0C, 0x60 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };	// as UHF DMR
-static const analog_field_t f_work_tx = { 0x18, 3, { 0x02, 0x00, 0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
-// Analog receive holds CARRIER_READY at 1 (its audio needs it, session 47); a transmission drops it first, as the DMR
-// engine does: with it up the chip took the transmit fields and sent nothing (2026-12-03)
-static const analog_field_t f_carrier_off = { 0x19, 1, { 0 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
-// Bench (fm_tx_extra 16): the analog vocoder and process mode again just before the transmission: VOCODER_SEL reads 4
-// in analog receive even right after a write of 16 (2026-12-03); it answers in about 0.1 s
-static const analog_field_t f_voc_analog = { 0x10, 1, { 16 }, 3500, SCT_TYPE_CONTROL };
-static const analog_field_t f_proc_analog = { 0x1A, 1, { 128 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
-// Bench (fm_tx_extra 32/64/128): the rest of the Packet Interface's analog transmit (its 2.5.3.2): ANALOG_SUBAUDIO
-// (no CTCSS/DCS, the standard set: its defaults) before the call start; WORK_MODE full duplex; PROCESS_MODE 131
-static const analog_field_t f_subaudio = { 0x26, 2, { 0x40, 0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
-static const analog_field_t f_proc_auto = { 0x1A, 1, { 131 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
-static const analog_field_t f_dmr_call_start = { 0x78, 0, { 0 }, FIELD_WAIT_MS, SCT_TYPE_DMR };
-static const analog_field_t f_call_start = { 0x20, 1, { 0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL };
-
-static void fm_tx_list(void)
-{
-	uint8_t n = 0;
-	if (fm_tx_extra & 16u) {
-		analog_fm_tx[n++] = f_voc_analog;
-	}
-	if (fm_tx_extra & 128u) {
-		analog_fm_tx[n++] = f_proc_auto;
-	} else if (fm_tx_extra & 16u) {
-		analog_fm_tx[n++] = f_proc_analog;
-	}
-	analog_fm_tx[n++] = f_carrier_off;
-	if (fm_tx_extra & 2u) {
-		analog_fm_tx[n++] = f_analog_config;
-	}
-	if (fm_tx_extra & 4u) {
-		analog_fm_tx[n++] = f_dc_offset;
-	}
-	if (fm_tx_extra & 8u) {
-		analog_fm_tx[n++] = f_mod_gain;
-	}
-	analog_fm_tx[n] = f_work_tx;
-	analog_fm_tx[n].d[0] = (fm_tx_extra & 64u) ? 0x03u : 0x02u;	// full duplex or transmit
-	analog_fm_tx[n++].d[2] = fm_tx_debug;
-	if (fm_tx_extra & 32u) {
-		analog_fm_tx[n++] = f_subaudio;
-	}
-	analog_fm_tx[n++] = (fm_tx_extra & 1u) ? f_call_start : f_dmr_call_start;
-	analog_fm_tx_n = n;
-}
-static const analog_field_t analog_fm_rx[] = {
-	{ 0x21, 0, { 0 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },			// CALL_STOP
-	{ 0x18, 3, { 0x01, 0x00, 0x00 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },	// WORK_MODE receive
-	{ 0x19, 1, { 1 }, FIELD_WAIT_MS, SCT_TYPE_CONTROL },			// CARRIER_READY
-};
-static volatile bool fm_tx_want;
+// FM transmit doesn't use the baseband on this radio: the AT1846S modulates from its own microphone input (rf_fm_tx.h).
+// The baseband's documented analog transmit (the Packet Interface's 2.5.3.2, with every option it lists) took its
+// fields and put nothing on the carrier, its own test tones neither (session 55)
 // The analog set-up's record for the debug link (diag): per list switch, how far it got and how the last field ended
 static struct {
-	uint8_t list_id;	// the list last run: 0 DMR, 1 FM receive, 2 FM transmit, 3 back from FM transmit
+	uint8_t list_id;	// the list last run: 0 DMR, 1 FM receive
 	uint8_t done;		// fields answered in it
 	int8_t last;		// the last field's end: 1 answered, 0 timed out, -1 refused
 	uint8_t last_id;	// its ID
@@ -431,11 +308,7 @@ static void analog_release(uint32_t now, bool done)
 static void analog_step(uint32_t now)
 {
 	if (!as.busy) {
-		// 0 DMR, 1 FM receive, 2 FM transmit (only from FM receive)
-		int8_t want = analog_want == 1 && fm_tx_want ? 2 : analog_want;
-		if (want == 2 && analog_have != 1 && analog_have != 2) {
-			want = 1;	// into analog receive first
-		}
+		int8_t want = analog_want;
 		if (want < 0 || want == analog_have || (int32_t)(now - as.next_ms) < 0 ||
 		    xSemaphoreTake(field_lock, 0) != pdTRUE) {
 			return;
@@ -443,15 +316,8 @@ static void analog_step(uint32_t now)
 		as.target = want;
 		arec.runs++;
 		arec.done = 0;
-		arec.list_id = (uint8_t)(want == 1 && analog_have == 2 ? 3 : want);
-		if (want == 2) {
-			fm_tx_list();
-			as.list = analog_fm_tx;
-			as.count = analog_fm_tx_n;
-		} else if (want == 1 && analog_have == 2) {
-			as.list = analog_fm_rx;
-			as.count = (uint8_t)(sizeof(analog_fm_rx) / sizeof(analog_fm_rx[0]));
-		} else if (want == 1) {
+		arec.list_id = (uint8_t)want;
+		if (want == 1) {
 			as.list = analog_fm;
 			as.count = (uint8_t)(sizeof(analog_fm) / sizeof(analog_fm[0]));
 		} else {
@@ -494,30 +360,6 @@ static void analog_step(uint32_t now)
 void d878uv_modem_analog(bool on)
 {
 	analog_want = on ? 1 : 0;
-}
-
-// FM transmit through the baseband (on) and back to analog receive; the modem task sets it, doesn't wait
-void d878uv_modem_fm_tx(bool on)
-{
-	fm_tx_want = on;
-}
-
-// Bench: WORK_MODE's debug byte on the next FM transmissions (Packet Interface Table 1-22): 0 the microphone, 1 a
-// fixed 1000 Hz sine on the mod port, 9 a 1031 Hz test tone in place of the microphone
-void d878uv_modem_fm_tx_tone(uint8_t debug)
-{
-	fm_tx_debug = debug;
-}
-
-// Bench: fields sent before the next FM transmissions (fm_tx_extra)
-void d878uv_modem_fm_tx_extra(uint8_t mask)
-{
-	fm_tx_extra = mask;
-}
-
-bool d878uv_modem_fm_tx_on(void)
-{
-	return analog_have == 2;
 }
 
 void d878uv_modem_analog_rec(uint8_t *have, uint8_t *list, uint8_t *done, int8_t *last, uint8_t *last_id, uint16_t *runs)

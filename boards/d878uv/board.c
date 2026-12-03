@@ -134,9 +134,6 @@ void board_init(void)
 #endif
 #if CONFIG_DMR
 	d878uv_modem_init();
-#if D878UV_AUDIO_HUNT
-	d878uv_hunt_init();
-#endif
 #if D878UV_BENCH_STEPS
 	d878uv_bench_init();
 #endif
