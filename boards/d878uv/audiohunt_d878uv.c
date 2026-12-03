@@ -43,7 +43,7 @@ static const uint8_t rf_gpios[] = { 1, 2, 5 };
 #define N_STEPS		(2u + 2u * (sizeof(pins) / sizeof(pins[0])) + 2u * sizeof(rf_gpios))
 
 static gd32_gpio_t *const ports[5] = { GPIOA, GPIOB, GPIOC, GPIOD, GPIOE };
-static volatile uint8_t started;	// 1: the DMR voice hunt; 2: the FM hunt (fm_hunt)
+static volatile uint8_t started;	// 1: the DMR voice hunt; 2: the FM hunt (fm_hunt); 3: the mic power hunt
 
 
 static step_t step_at(uint32_t i)
@@ -131,6 +131,40 @@ static void fm_hunt(void)
 	reg_write(0x3A, 0x00C3u);
 }
 
+// The mic power hunt (2026-12-03, the owner's approved list): the microphone carried nothing in any routing (hunts
+// 2-7), so its supply. In FM receive with the squelch open (the codec as the baseband leaves it), a tone at the mic and
+// the listener's ear: the codec's MICBIAS (page 1 0x33) off, 1.25 V, 2.5 V, from the supply; then with the bias at
+// 2.5 V, PA1, PC3, PC13 high, then low. MIC_STEP_MS each, the number from 1; every line back as it was after its step
+#define MIC_STEP_MS	10000u
+static const uint8_t mic_bias[] = { 0x00, 0x40, 0x60, 0x70 };
+static const uint8_t mic_pins[][2] = { { 0, 1 }, { 2, 3 }, { 2, 13 } };
+static void mic_hunt(void)
+{
+	uint32_t n = 1;
+	show(0, false);		// a lead-in: time to unplug the USB cable
+	vTaskDelay(pdMS_TO_TICKS(20000));
+	for (uint32_t b = 0; b < sizeof(mic_bias); b++, n++) {
+		(void)d878uv_modem_codec_write(1, 0x33, mic_bias[b]);
+		show(n, false);
+		vTaskDelay(pdMS_TO_TICKS(MIC_STEP_MS));
+	}
+	(void)d878uv_modem_codec_write(1, 0x33, 0x60);
+	for (uint32_t lv = 0; lv < 2u; lv++) {
+		for (uint32_t k = 0; k < sizeof(mic_pins) / sizeof(mic_pins[0]); k++, n++) {
+			gd32_gpio_t *g = ports[mic_pins[k][0]];
+			uint8_t pin = mic_pins[k][1];
+			uint16_t m = (uint16_t)(1u << pin);
+			volatile uint32_t *c = pin < 8u ? &g->CTL0 : &g->CTL1;
+			uint32_t sh = (pin & 7u) * 4u, ctl = *c, octl = g->OCTL;
+			mcu_pin_out(g, m, lv == 0u, false);
+			show(n, lv == 0u);
+			vTaskDelay(pdMS_TO_TICKS(MIC_STEP_MS));
+			g->OCTL = (g->OCTL & ~(uint32_t)m) | (octl & m);
+			*c = (*c & ~(0xFu << sh)) | (ctl & (0xFu << sh));
+		}
+	}
+}
+
 static void hunt_task(void *arg)
 {
 	(void)arg;
@@ -139,8 +173,12 @@ static void hunt_task(void *arg)
 	}
 	d878uv_display_lock();		// held for good: the screen is the hunt's
 	d878uv_display_fill(0, 0, 160, 128, 0x0000);
-	if (started == 2u) {
-		fm_hunt();
+	if (started >= 2u) {
+		if (started == 2u) {
+			fm_hunt();
+		} else {
+			mic_hunt();
+		}
 		d878uv_display_fill(0, 0, 160, 128, 0x001F);	// all done: blue
 		for (;;) {
 			vTaskDelay(pdMS_TO_TICKS(1000));
@@ -192,7 +230,7 @@ static void hunt_task(void *arg)
 
 void d878uv_hunt_start(uint8_t which)
 {
-	started = which == 2u ? 2u : 1u;
+	started = which == 2u || which == 3u ? which : 1u;
 }
 
 void d878uv_hunt_init(void)

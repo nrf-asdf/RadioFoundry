@@ -126,6 +126,20 @@ bool d878uv_diag_line(uint8_t i, char *buf, uint8_t len)
 		put_u(&o, dur);
 		put(&o, " chip_tx ");
 		put_u(&o, on);
+#if D878UV_BENCH_STEPS
+	} else if (i == 6) {
+		uint16_t st, keys;
+		uint8_t ph;
+		d878uv_bench_state(&st, &ph, &keys);
+		put(&o, "bench step ");
+		put_u(&o, st + 1u);
+		put(&o, " phase ");
+		put_u(&o, ph);
+		put(&o, " keys ");
+		put_u(&o, keys);
+	} else if (i >= 7) {
+		return d878uv_bench_line((uint8_t)(i - 7u), buf, len);
+#endif
 #endif
 	} else {
 		return false;

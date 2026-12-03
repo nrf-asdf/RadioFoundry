@@ -51,11 +51,25 @@ uint8_t d878uv_modem_boot_result(void);	// sct_boot_result_t
 bool d878uv_modem_codec_write(uint8_t page, uint8_t reg, uint8_t value);	// bench: one codec register
 void d878uv_volume_resend(void);	// radio_d878uv.c
 void d878uv_hunt_init(void);		// audiohunt_d878uv.c, bench builds only
-void d878uv_hunt_start(uint8_t which);	// 1 the DMR voice hunt, 2 the FM hunt
+void d878uv_hunt_start(uint8_t which);	// 1 the DMR voice hunt, 2 the FM hunt, 3 the mic power hunt
 int d878uv_modem_field_bytes(uint8_t type, uint8_t id, const uint8_t *data, uint8_t n, uint8_t *out, uint8_t cap);
 bool d878uv_modem_field(uint8_t type, uint8_t id, uint32_t *val, bool write);
 void d878uv_modem_analog(bool on);	// FM through the baseband: asked, set by the modem task
 #endif
+#ifndef D878UV_BENCH_STEPS
+#define D878UV_BENCH_STEPS	0	// bench: the operator-paced step runner (bench_d878uv.c)
+#endif
+void d878uv_bench_init(void);
+void d878uv_bench_start(void);
+void d878uv_bench_state(uint16_t *step, uint8_t *phase, uint16_t *keys);
+bool d878uv_bench_line(uint8_t k, char *buf, uint8_t len);	// diag: the marks, then the key log
+void d878uv_bench_mic(const uint8_t v[7]);
+void d878uv_bench_rf(uint16_t r30, uint16_t r3a);
+void d878uv_bench_agc(uint8_t r56, uint8_t r58);
+void d878uv_bench_dac(uint16_t dac);
+void d878uv_bench_rf_gpio(uint16_t r1f);	// the AT1846S's GPIO word (0x1F) at the next DMR key, 0: the board's
+void d878uv_bench_floating(uint8_t r3a);	// the codec's page 1 0x3A (inputs weakly to the common mode) at the next key	// the PA drive from the next key, capped (txguard.h)	// the codec's left AGC (page 0 0x56, 0: off) and its maximum gain (0x58) at the next key	// the AT1846S's 0x30 and 0x3A at the next DMR key, 0: the driver's	// the codec writes at the next key: 0x33 0x34 0x36 0x37 0x39 0x3B 0x3C
+
 #ifndef D878UV_AUDIO_HUNT
 #define D878UV_AUDIO_HUNT	0
 #endif

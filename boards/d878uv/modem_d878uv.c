@@ -10,6 +10,9 @@
 #ifndef D878UV_MIC_HUNT
 #define D878UV_MIC_HUNT	0
 #endif
+#ifndef D878UV_CODEC_STOCK
+#define D878UV_CODEC_STOCK	0	// bench: none of the board's codec writes, the baseband's own set-up stands
+#endif
 #include "config.h"
 #if CONFIG_DMR	// the whole file
 #include "../anytone_family/hpi_gpio.h"
@@ -52,9 +55,9 @@ static const sct_codec_write_t codec_writes[] = {
 	{ 1, 0x34, 0x80 },
 	{ 0, 0x56, 0x80 | MIC_GAIN },
 	{ 0, 0x58, MIC_GAIN },
-	// The right channel's input: IN2R alone, the AT1846S's audio (the received 4FSK). The baseband's own set-up mixes
-	// the internal microphone in too, and the speaker fed back into it (session 45). Transmit will need the
-	// microphone routed back in: not written yet
+	// The right channel's input: IN2R alone, the AT1846S's audio (the received 4FSK; the baseband's own set-up mixes
+	// more in, and the speaker fed back into it, session 45). The microphone is the left channel's: IN1L (0x34) under
+	// the AGC (0x56, 0x58), on while transmitting by the AT1846S's GPIO3 (rf_gpio.h; 2026-12-03)
 	{ 1, 0x37, 0x10 },
 	// ... and the negative input the common mode only: the microphone fed back through it in FM (session 47)
 	{ 1, 0x39, 0x40 },
@@ -73,8 +76,14 @@ static const sct_voice_t voice = {
 	.vocoder = VOICE_VOCODER,
 	.fields = voice_fields,
 	.field_count = sizeof(voice_fields) / sizeof(voice_fields[0]),
+#if D878UV_CODEC_STOCK
+	// Bench (2026-12-03): the codec as the baseband's own set-up leaves it, where the mic was live (session 45)
+	.codec_writes = NULL,
+	.codec_count = 0,
+#else
 	.codec_writes = codec_writes,
 	.codec_count = sizeof(codec_writes) / sizeof(codec_writes[0]),
+#endif
 };
 
 // The DMR start's own fields: DMR_OFFSET (factory default), the squelch's fixed levels and the demodulator's auto
@@ -200,25 +209,62 @@ static const sct_field_t tx_fields[] = {
 // left channel, the right left as receive has it. Page 1: 0x33 bias, 0x34 left positive, 0x36 left negative (common
 // mode), 0x3B left MICPGA gain (0.5 dB steps; bit 7 mutes)
 #if D878UV_MIC_HUNT
-static const uint8_t mic_hunt[][4] = {	// 0x33, 0x34, 0x36, 0x3B
-	{ 0x50, 0x40, 0x40, 0x00 },	// bias, IN1L, 0 dB
-	{ 0x50, 0x40, 0x40, 0x28 },	// bias, IN1L, 20 dB
-	{ 0x50, 0x40, 0x40, 0x50 },	// bias, IN1L, 40 dB
-	{ 0x00, 0x40, 0x40, 0x50 },	// no bias, IN1L, 40 dB
-	{ 0x50, 0x04, 0x40, 0x50 },	// bias, IN3L, 40 dB
-	{ 0x50, 0x01, 0x40, 0x50 },	// bias, IN1R, 40 dB
+// Hunt 5 (2026-12-03, a 1 kHz tone from a phone beside the radio, the hotspot's decode level per key): the MCU's
+// ADC inputs don't carry the mic, so it's the codec's. Hunts 5-6 (the left channel, USB in and out): settings took
+// effect (hiss or silence, the same per setting both times) but no tone. Hunt 7, by ear with USB out: the right
+// channel, where the baseband's own set-up had the mic (session 45), its receive routing (IN2R, the 4FSK) replaced
+static const uint8_t mic_hunt[][6] = {	// 0x33, 0x34, 0x36 (left), 0x37, 0x39 (right), 0x3C (right gain)
+	{ 0x50, 0x80, 0x40, 0x40, 0x40, 0x28 },	// right: IN1R, 20 dB
+	{ 0x50, 0x80, 0x40, 0x04, 0x40, 0x28 },	// right: IN3R, 20 dB
+	{ 0x50, 0x80, 0x40, 0x01, 0x40, 0x28 },	// right: IN2L, 20 dB
+	{ 0x50, 0x80, 0x40, 0x10, 0x10, 0x28 },	// right: IN2R, IN1L on the negative side (session 47's feedback)
+	{ 0x50, 0x80, 0x40, 0x10, 0x04, 0x28 },	// right: IN2R, IN3R on the negative side
+	{ 0x50, 0x80, 0x40, 0x45, 0x10, 0x28 },	// right: IN1R+IN3R+IN2L, IN1L negative
+	{ 0x50, 0x55, 0x40, 0x45, 0x40, 0x28 },	// both: every input, common mode negative
 };
 static uint8_t mic_hunt_i;
 #endif
-static sct_codec_write_t mic_tx[4] = { { 1, 0x33, 0x00 }, { 1, 0x34, 0x80 }, { 1, 0x36, 0x40 }, { 1, 0x3B, 0x00 } };
-static const sct_codec_write_t mic_rx[1] = { { 1, 0x34, 0x80 } };	// the shared set-up's left input
+#if D878UV_BENCH_STEPS
+// The bench runner sets the routing per step (d878uv_bench_mic): bias, left +/-, right +/-, left and right gains
+// The left AGC off first (page 0 0x56): with it on, the AGC sets the left gain, not 0x3B (Sicomm's Analog Interface
+// Setup 4.1.2); then both ADCs powered and unmuted
+static sct_codec_write_t mic_tx[12] = { { 0, 0x56, 0x00 }, { 1, 0x33, 0 }, { 1, 0x34, 0x80 }, { 1, 0x36, 0x40 },
+					{ 1, 0x37, 0x10 }, { 1, 0x39, 0x40 }, { 1, 0x3B, 0 }, { 1, 0x3C, 0x14 },
+					{ 0, 0x51, 0xC0 }, { 0, 0x52, 0x00 }, { 0, 0x58, MIC_GAIN }, { 1, 0x3A, 0x00 } };
+static const sct_codec_write_t mic_rx[9] = { { 1, 0x34, 0x80 }, { 1, 0x36, 0x40 }, { 1, 0x37, 0x10 }, { 1, 0x39, 0x40 },
+					     { 1, 0x3B, 0x00 }, { 1, 0x3C, 0x14 }, { 0, 0x58, MIC_GAIN },
+					     { 0, 0x56, 0x80 | MIC_GAIN }, { 1, 0x3A, 0x00 } };
+void d878uv_bench_floating(uint8_t r3a)
+{
+	mic_tx[11].value = r3a;
+}
+void d878uv_bench_agc(uint8_t r56, uint8_t r58)
+{
+	mic_tx[0].value = r56;
+	mic_tx[10].value = r58;
+}
+void d878uv_bench_mic(const uint8_t v[7])
+{
+	for (int k = 0; k < 7; k++) {
+		mic_tx[k + 1].value = v[k];
+	}
+}
+#elif D878UV_MIC_HUNT
+static sct_codec_write_t mic_tx[6] = { { 1, 0x33, 0 }, { 1, 0x34, 0 }, { 1, 0x36, 0 }, { 1, 0x37, 0 }, { 1, 0x39, 0 },
+				       { 1, 0x3C, 0 } };
+// Back to the shared set-up's receive routing
+static const sct_codec_write_t mic_rx[5] = { { 1, 0x34, 0x80 }, { 1, 0x36, 0x40 }, { 1, 0x37, 0x10 }, { 1, 0x39, 0x40 },
+					     { 1, 0x3C, 0x14 } };
+#endif
+// Normal builds write nothing around a transmission: the shared set-up's left input (IN1L) and AGC are the
+// microphone's, enabled by the AT1846S's GPIO3 on transmit (rf_gpio.h). The bench builds above vary them
 
 static uint8_t port_tx_fields(const sct_field_t **fields, void *ctx)
 {
 	(void)ctx;
 #if D878UV_MIC_HUNT
 	const uint8_t *h = mic_hunt[mic_hunt_i % (sizeof(mic_hunt) / sizeof(mic_hunt[0]))];
-	for (int k = 0; k < 4; k++) {
+	for (int k = 0; k < 6; k++) {
 		mic_tx[k].value = h[k];
 	}
 	mic_hunt_i++;
@@ -238,10 +284,12 @@ static const sct_dmr_port_t port = {
 	.rx_settle_ms = 14,
 	.burst_edges = d878uv_burst_edges,
 	.tx_fields = port_tx_fields,
+#if (D878UV_BENCH_STEPS || D878UV_MIC_HUNT) && !D878UV_CODEC_STOCK
 	.codec_tx = mic_tx,
-	.codec_tx_count = 4,
+	.codec_tx_count = sizeof(mic_tx) / sizeof(mic_tx[0]),
 	.codec_rx = mic_rx,
-	.codec_rx_count = 1,
+	.codec_rx_count = sizeof(mic_rx) / sizeof(mic_rx[0]),
+#endif
 	.start_fields = start_fields,
 	.start_count = sizeof(start_fields) / sizeof(start_fields[0]),
 	.ready = port_ready,

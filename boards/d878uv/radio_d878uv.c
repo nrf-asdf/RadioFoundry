@@ -17,6 +17,7 @@
 #include "carrier.h"
 #include "txguard.h"
 #include "../anytone_family/pa_gate.h"
+#include "rf_gpio.h"
 
 // ---- the 3-wire bus
 
@@ -77,23 +78,31 @@ static at1846s_bus_t chip_bus;
 static at1846s_t rf;
 static bool rf_ok;
 static radio_mode_t mode;
+#if D878UV_BENCH_STEPS
+static uint16_t bench_r30, bench_r3a, bench_r1f;	// the bench runner's RF chip words for the next key, 0: the driver's
+void d878uv_bench_rf(uint16_t r30, uint16_t r3a)
+{
+	bench_r30 = r30;
+	bench_r3a = r3a;
+}
+void d878uv_bench_rf_gpio(uint16_t r1f)
+{
+	bench_r1f = r1f;
+}
+#endif
 static uint32_t rx_hz;		// the receive frequency rx() last tuned (tx_off returns to it)
 static uint32_t tx_hz;		// the frequency of the last key-up
 #ifndef D878UV_TX_TRIM_10HZ
 #define D878UV_TX_TRIM_10HZ	0
 #endif
+#if D878UV_TX_BENCH
 static int16_t tx_trim_10hz = D878UV_TX_TRIM_10HZ;	// the bench's transmit frequency offset, 10 Hz units (chip 10 reg 1)
+#endif
 static bool uhf;
 static at1846s_tone_t rx_tone_type;
 static uint16_t last_flags;	// reg 0x1C as the last status read it (diag)
 
-// The AT1846S's GPIO wiring on this radio, the same in both modes: the receive front end needs GPIO0 driven high (about
-// 48 dB) and GPIO7 driven low (about 15 dB), against the shared init's word (GPIO0 on its internal function), measured on
-// the hotspot's signal on 432.775 MHz (docs/testing/d878uv-bringup.md session 43). GPIO3 driven high: on its own
-// function the pin's signal reached the speaker as a steady tone, in DMR and FM alike (sessions 45, 47). GPIO6 keeps
-// its squelch output; GPIO4, the receive switch, stays released. Their transmit states aren't measured
-#define D878UV_RF_GPIO	(AT1846S_GPIO(0, AT1846S_GPIO_OUT_HIGH) | AT1846S_GPIO(3, AT1846S_GPIO_OUT_HIGH) | \
-			 AT1846S_GPIO(6, AT1846S_GPIO_FUNC) | AT1846S_GPIO(7, AT1846S_GPIO_OUT_LOW))
+// The AT1846S's GPIO words, receive and transmit (GPIO3, the microphone's enable): rf_gpio.h
 
 // All received audio goes through the baseband (the AT1846S's audio into the codec's IN2R; the baseband's vocoder for
 // DMR, its analog mode for FM; out on the codec's HPL and through PE0 to the speaker): the AT1846S's own audio path
@@ -101,7 +110,7 @@ static uint16_t last_flags;	// reg 0x1C as the last status read it (diag)
 // boot block, a build without DMR, a failed boot, the first seconds after power-on) the radio receives but plays nothing
 static bool rf_gpio_apply(void)
 {
-	return at1846s_write(&rf, 0, AT1846S_REG_GPIO, D878UV_RF_GPIO);
+	return at1846s_write(&rf, 0, AT1846S_REG_GPIO, D878UV_RF_GPIO_RX);
 }
 
 // The 26 MHz reference (hardware-anytone.md 1): reg 0x05's special word at its harmonics
@@ -191,6 +200,12 @@ static bool tx_last_on;
 #if D878UV_TX_BENCH
 // The bench's PA level: PA4's DAC word, set through the debug link (chip 9) and capped (txguard.h); 0 until set
 static uint16_t bench_dac;
+#if D878UV_BENCH_STEPS
+void d878uv_bench_dac(uint16_t dac)	// the bench runner's PA drive, under the bench cap (txguard.h)
+{
+	bench_dac = txg_bench_dac(dac);
+}
+#endif
 
 static void pa_dac(bool on, uint16_t v)
 {
@@ -235,6 +250,19 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 			tx_refused++;
 			return false;
 		}
+		(void)at1846s_write(&rf, 0, AT1846S_REG_GPIO, D878UV_RF_GPIO_TX);	// the microphone on (rf_gpio.h)
+#if D878UV_BENCH_STEPS
+		// The bench runner's RF chip settings for this key (bench_d878uv.c): its state word, its voice path
+		if (bench_r30 != 0u) {
+			(void)at1846s_write_force(&rf, 0, 0x30, bench_r30);
+		}
+		if (bench_r3a != 0u) {
+			(void)at1846s_write_force(&rf, 0, 0x3A, bench_r3a);
+		}
+		if (bench_r1f != 0u) {
+			(void)at1846s_write_force(&rf, 0, AT1846S_REG_GPIO, bench_r1f);
+		}
+#endif
 #ifndef D878UV_TX_RF_ONLY
 		mcu_pin_out(PIN_RF_SAFE_PE6, false, false);	// the gate's
 		mcu_pin_out(PIN_RF_SAFE_PC4, true, false);
@@ -258,6 +286,7 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tx_to
 		tx_refused++;
 		return false;
 	}
+	(void)at1846s_write(&rf, 0, AT1846S_REG_GPIO, D878UV_RF_GPIO_TX);	// the microphone on (rf_gpio.h)
 	uint16_t ctl = 0;
 	tx_last_on = at1846s_read(&rf, 0, 0x30, &ctl) && (ctl & (1u << 6)) != 0;
 	tx_keys++;
@@ -283,6 +312,14 @@ static void tx_off(void)
 	pa_dac(false, 0);	// the PA's level off first
 #endif
 	board_rf_safe();	// the transmitter's lines off before the RF chip changes state
+#if D878UV_BENCH_STEPS
+	if (rf_ok && bench_r3a != 0u) {
+		(void)at1846s_write_force(&rf, 0, 0x3A, 0x00C3u);	// the DMR table's voice path back
+	}
+#endif
+	if (rf_ok) {
+		(void)at1846s_write_force(&rf, 0, AT1846S_REG_GPIO, D878UV_RF_GPIO_RX);	// the microphone off again
+	}
 	if (rf_ok) {
 		// Back to receive on the channel as it was tuned: the core doesn't retune after a transmission (the receiver
 		// stayed off after the first keys, measured)
@@ -740,6 +777,13 @@ bool d878uv_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, boo
 		return true;
 	}
 #if CONFIG_DMR
+#if D878UV_BENCH_STEPS
+	if (chip == 7) {
+		d878uv_bench_start();	// the bench step runner (bench_d878uv.c)
+		*val = 1;
+		return true;
+	}
+#endif
 #if D878UV_AUDIO_HUNT
 	if (chip == 7) {
 		d878uv_hunt_start(write ? (uint8_t)*val : 1u);	// the audio hunt's start: 1 DMR, 2 FM (audiohunt_d878uv.c)

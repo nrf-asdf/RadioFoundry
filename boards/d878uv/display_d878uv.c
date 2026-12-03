@@ -60,8 +60,8 @@ static void flush(const void *fb, const uint16_t *palette, uint16_t y0, uint16_t
 	}
 }
 
-#if D878UV_AUDIO_HUNT
-// The audio hunt's own drawing, with the display's lock already held (audiohunt_d878uv.c)
+#if D878UV_AUDIO_HUNT || D878UV_BENCH_STEPS
+// The audio hunt's and the bench runner's own drawing, with the display's lock already held (audiohunt_d878uv.c)
 void d878uv_display_fill(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1, uint16_t rgb565)
 {
 	if (ready) {

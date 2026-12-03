@@ -67,3 +67,19 @@ d878uvPaGateTest: $(HERE)d878uvPaGateTest.c $(HERE)../../anytone_family/pa_gate.
 
 run-boards:: d878uvPaGateTest
 	./d878uvPaGateTest
+
+# The bench step runner's logic (bench_steps.h)
+TESTS   += d878uvBenchStepsTest
+d878uvBenchStepsTest: $(HERE)d878uvBenchStepsTest.c $(HERE)../bench_steps.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvBenchStepsTest
+	./d878uvBenchStepsTest
+
+# The AT1846S's GPIO words, receive and transmit (rf_gpio.h)
+TESTS   += d878uvRfGpioTest
+d878uvRfGpioTest: $(HERE)d878uvRfGpioTest.c $(HERE)../rf_gpio.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -I$(dir $<)../../../drivers -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: d878uvRfGpioTest
+	./d878uvRfGpioTest
