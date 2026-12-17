@@ -23,12 +23,11 @@ typedef struct {
 	uint8_t uhf[CAL878_LEVELS][CAL878_UHF_LEN];
 	uint8_t vhf[CAL878_LEVELS][CAL878_VHF_LEN];
 	uint32_t uhf_hz[3], vhf_hz[3];	// the band points at 0x140 and 0x180 (I: edges and mid-band)
-	int16_t uhf_freq_corr, vhf_freq_corr;	// the reference frequency correction, Hz, at 0x099 and 0x0D9
+	uint16_t ref_trim;		// 0x000, 12 bits little-endian: the reference frequency trim (upstream issue #391).
+					// Kept, not applied: the DAC output that carries it is not identified on this board
 } cal878_t;
 
-#define CAL878_FREQ_CORR_MAX	5000	// Hz: beyond this (12 ppm at 433 MHz) a value isn't taken as a correction
-#define CAL878_PPB_MAX		15000	// and beyond 15 ppm: a crystal that far off is broken, and with the user's trim
-					// (REF_TRIM_MAX_PPB) the sum stays inside ref_trim_tune_hz's 32 bits at 480 MHz
+#define CAL878_REF_TRIM_MASK	0x0FFFu
 
 // 8 BCD digits, most significant first, in 10 Hz units; 0 if a digit isn't decimal
 static inline uint32_t cal878_bcd_hz(const uint8_t *b)
@@ -60,8 +59,7 @@ static inline bool cal878_parse(const uint8_t *head, uint32_t len, const uint8_t
 		out->uhf_hz[i] = cal878_bcd_hz(&head[0x140u + 4u * i]);
 		out->vhf_hz[i] = cal878_bcd_hz(&head[0x180u + 4u * i]);
 	}
-	out->uhf_freq_corr = (int16_t)(head[0x99u] << 8 | head[0x9Au]);
-	out->vhf_freq_corr = (int16_t)(head[0xD9u] << 8 | head[0xDAu]);
+	out->ref_trim = (uint16_t)((head[0x00u] | head[0x01u] << 8) & CAL878_REF_TRIM_MASK);
 	out->valid = memcmp(mark, valid_mark, sizeof(valid_mark)) == 0;
 	return true;
 }
@@ -98,41 +96,6 @@ static inline uint16_t cal878_dac(const cal878_t *c, uint32_t hz, uint8_t level)
 		}
 	}
 	return (uint16_t)(t[level][i] << 4);
-}
-
-// One band's correction as a reference trim, ppb (core/radio/ref_trim.h): its value (Hz high at its first point, -)
-// over that point's frequency. 0 when the value is 0, past CAL878_FREQ_CORR_MAX or CAL878_PPB_MAX, or the point
-// unreadable
-static inline int32_t cal878_band_ppb(int32_t corr_hz, uint32_t point_hz)
-{
-	if (corr_hz == 0 || corr_hz > CAL878_FREQ_CORR_MAX || corr_hz < -CAL878_FREQ_CORR_MAX || point_hz == 0u) {
-		return 0;
-	}
-	int64_t n = -(int64_t)corr_hz * 1000000000;
-	int64_t half = (int64_t)(point_hz / 2u);
-	int64_t ppb = (n + (n < 0 ? -half : half)) / (int64_t)point_hz;
-	return ppb > CAL878_PPB_MAX || ppb < -CAL878_PPB_MAX ? 0 : (int32_t)ppb;
-}
-
-// The reference trim, ppb, the calibration gives for tuning hz, receive or transmit: programmed at
-// ref_trim_tune_hz(hz, this + the user's Freq trim), as radio-features.md 6.1's synthesizer-only boards do. The value
-// at 0x099 (UHF; 0x0D9 VHF) is the transmitter's error in Hz at the band's first calibration point (0x0546 = 1350 on
-// the bring-up radio: subtracted at 432.775 MHz, the carrier measured where the stock firmware puts it, bring-up
-// session 58). The error is the reference's, the same fraction on both bands (4.0 ppm at UHF, 4.1 at VHF, measured):
-// hz's band uses its own value, or the other band's when its own is 0 (the bring-up radio's VHF). 0 without a valid
-// block
-static inline int32_t cal878_ref_ppb(const cal878_t *c, uint32_t hz)
-{
-	if (c == NULL || !c->valid) {
-		return 0;
-	}
-	// Each band's point inside its band, or that band gives nothing (a garbled point would scale the value wildly)
-	uint32_t up = c->uhf_hz[0], vp = c->vhf_hz[0];
-	int32_t uhf = up >= 400000000u && up < 520000000u ? cal878_band_ppb(c->uhf_freq_corr, up) : 0;
-	int32_t vhf = vp >= 136000000u && vp < 175000000u ? cal878_band_ppb(c->vhf_freq_corr, vp) : 0;
-	bool is_vhf = hz < 300000000u;
-	int32_t own = is_vhf ? vhf : uhf, other = is_vhf ? uhf : vhf;
-	return own != 0 ? own : other;
 }
 
 #endif

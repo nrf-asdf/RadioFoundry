@@ -53,68 +53,21 @@ static void test_wrong_marker(void)
 	CHECK(!c.valid);
 }
 
-// The transmit frequency correction, Hz, big-endian at 0x099 (UHF) and 0x0D9 (VHF): the radio's own 0x0546 and 0, with
-// the neighbors the radio has (0x07D0, then 3000 at 0x09D), so a misplaced read shows
-static void test_freq_corr(void)
+// The reference trim word at 0x000, 12 bits little-endian (upstream issue #391): the bring-up radio's 02 06 is 1538.
+// The top nibble isn't part of it. 0x099 (the speaker gain, 0x0546 on two radios) is not read as a correction
+static void test_ref_trim(void)
 {
 	cal878_t c;
 	make_block();
-	static const uint8_t uhf[8] = { 0x05, 0x46, 0x07, 0xD0, 0x0B, 0xB8, 0x0A, 0x8C };
-	static const uint8_t vhf[8] = { 0x00, 0x00, 0x00, 0x00, 0x0B, 0xB8, 0x0A, 0x8C };
-	memcpy(&blk[0x99], uhf, sizeof(uhf));
-	memcpy(&blk[0xD9], vhf, sizeof(vhf));
-	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
-	CHECK(c.uhf_freq_corr == 1350 && c.vhf_freq_corr == 0);
-	// As a fraction of the reference (radio-features.md 6.1): 1350 Hz high at the UHF point, 440.125 MHz, is 3067 ppb
-	// high, so the trim is -3067 ppb. 432.775 MHz then moves down 1327 Hz; VHF, whose own value is 0, takes the same
-	// fraction (one reference: measured 4.0 ppm at UHF and 4.1 at VHF on the bring-up radio)
-	CHECK(cal878_ref_ppb(&c, 432775000u) == -3067);
-	CHECK(cal878_ref_ppb(&c, 146500000u) == -3067);
-	// A band with a value of its own uses it, at its own point (155.125 MHz): 450 Hz is 2901 ppb
-	blk[0xD9] = 0x01;
-	blk[0xDA] = 0xC2;
-	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
-	CHECK(cal878_ref_ppb(&c, 146500000u) == -2901);
-	CHECK(cal878_ref_ppb(&c, 432775000u) == -3067);
-	blk[0xD9] = 0x00;
-	blk[0xDA] = 0x00;
-	// Signed: a radio that runs low is moved up
-	blk[0x99] = 0xFF;
-	blk[0x9A] = 0x38;	// -200 Hz: +454 ppb
-	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
-	CHECK(cal878_ref_ppb(&c, 432775000u) == 454);
-	// Beyond 5 kHz (12 ppm at 433 MHz) the value isn't a correction: none. Nor without a valid block, a block, or the
-	// band's reference point
-	blk[0x99] = 0x20;
-	blk[0x9A] = 0x00;
-	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
-	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
+	blk[0x00] = 0x02;
+	blk[0x01] = 0x06;
 	blk[0x99] = 0x05;
 	blk[0x9A] = 0x46;
-	static const uint8_t erased[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
-	CHECK(cal878_parse(blk, sizeof(blk), erased, &c));
-	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
-	CHECK(cal878_ref_ppb(NULL, 432775000u) == 0);
 	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
-	c.uhf_hz[0] = 0;
-	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
-	// A point outside its band (a garbled BCD point) gives no correction: 10 Hz would make 1350 Hz about 1.3e11 ppb
+	CHECK(c.ref_trim == 0x0602u);
+	blk[0x01] = 0xF6;
 	CHECK(cal878_parse(blk, sizeof(blk), valid_mark, &c));
-	c.vhf_freq_corr = 0;
-	c.uhf_hz[0] = 10u;
-	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
-	c.uhf_hz[0] = 155125000u;				// a VHF point in the UHF slot
-	CHECK(cal878_ref_ppb(&c, 432775000u) == 0);
-	c.uhf_hz[0] = 400255000u;				// the band's low point: in
-	CHECK(cal878_ref_ppb(&c, 432775000u) != 0);
-	c.vhf_freq_corr = 450;
-	c.vhf_hz[0] = 440125000u;				// a UHF point in the VHF slot
-	CHECK(cal878_ref_ppb(&c, 146500000u) == cal878_ref_ppb(&c, 432775000u));	// VHF falls back to UHF's
-	// Past CAL878_PPB_MAX (a crystal that far off is broken, and the sum with the user's trim must stay in 32 bits at
-	// 480 MHz): no correction
-	CHECK(cal878_band_ppb(5000, 136255000u) == 0);		// 36.7 ppm
-	CHECK(cal878_band_ppb(-2000, 136255000u) == 14678);	// 14.7 ppm: in
-	CHECK(cal878_band_ppb(5000, 400255000u) == -12492);	// 12.5 ppm: in
+	CHECK(c.ref_trim == 0x0602u);
 }
 
 static void test_short(void)
@@ -130,7 +83,7 @@ int main(void)
 	test_valid();
 	test_wrong_marker();
 	test_short();
-	test_freq_corr();
+	test_ref_trim();
 	if (failures) {
 		printf("d878uvCalTest: %d failures\n", failures);
 		return 1;

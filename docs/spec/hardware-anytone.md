@@ -220,24 +220,26 @@ firmware running):
 | Address | Finding |
 |---|---|
 | 0x02F60000 | The calibration block. Its last 16 bytes end in `55 55 AA AA` (valid). Layout below |
-| 0x02F80000 | **Not** a calibration fallback on this radio: a factory record, the model name `D878UV2` at 0x10, a 16-character serial at 0x30 and a date as text (`YYYY-M-D`) at 0x40, the rest zero. The block's markers are `AA AA 55 55` (obsolete) at 0x1FFF8 and `55 55 AA AA` (valid) at 0x1FFFC. Whether the read applied the block-pair rule here (and the record is physically at 0x02FA0000) is not known |
+| 0x02F80000 | The calibration's B copy: 0x02F60000 and 0x02F80000 are the calibration pair (A/B), and 0x02FA0000 and 0x02FC0000 the radio record pair (A/B), the model name `D878UV2` at 0x10, a 16-character serial at 0x30 and a date as text (`YYYY-M-D`) at 0x40 (from upstream issue #391). On this radio a PC-mode read of 0x02F80000 returned the radio record, because the B block is marked obsolete and the `R` command's block-pair rule moved the read forward 0x20000: read the A address. An obsolete calibration copy may also hold an old radio record; that is garbage, not calibration |
 | 0x02501000, 0x02521000 | Identical 64 bytes, which hold the APRS settings (tocall, callsign, path `WIDE1-1`), not the 868's 34-byte radio settings record |
 
 Calibration block layout (offsets from 0x02F60000; ranges not listed are 0xFF):
 
 | Offset | Bytes | Content |
 |---|---|---|
-| 0x000–0x035, 0x040–0x04E | small blocks | Not identified |
-| 0x080–0x0A6 (UHF), 0x0C0–0x0E6 (VHF) | 39 each | Per band, big-endian 16-bit values. At 0x08A, 0x08C, 0x08E (0x0CA…): three values that fall with frequency, one per calibration point (UHF 1564, 1356, 1200; VHF 4733, 4064, 3649): most likely the modulation gain at each point (I, from the shape). **At 0x099 (0x0D9): the frequency correction, Hz high at the band's first calibration point (0x140: 440.125 MHz; 0x180: 155.125 MHz), signed**: 1350 (UHF) and 0 (VHF) on this radio. The error is the reference's, the same fraction on both bands: uncorrected, this radio measured 4.0 ppm high at 432.775 MHz and 4.1 ppm at 146.500 MHz (a HackRF, its own error taken from an FT-7900, 2026-12-03). RadioFoundry turns the value into a reference trim in ppb (1350 Hz at 440.125 MHz is -3067 ppb), uses the other band's when a band's is 0, and programs the AT1846S at f x (1 + trim), receive and transmit, with the user's Freq trim added ([radio-features.md](radio-features.md) 6.1). Measured with it: within 60 Hz of the stock firmware at 432.775 MHz, and +155 Hz at 146.500 MHz against +600 uncorrected (the residue is the stock firmware's own, about 0.8 ppm). Receive is not measured. Then 2000 (UHF only) and 3000, 2700, 3000, 2700 (both): not identified (squelch thresholds, I) |
+| 0x000 | 2 | The reference frequency trim, a 12-bit little-endian word (from upstream issue #391): `02 06`, 1538, on this radio. Its DAC output is not identified, so RadioFoundry does not apply it yet |
+| 0x00A, 0x02A | small blocks | The per-band front-end tune points (from upstream issue #391) |
+| 0x002–0x035 (the rest), 0x040–0x04E | small blocks | Not identified |
+| 0x080–0x0A6 (UHF), 0x0C0–0x0E6 (VHF) | 39 each | Per band, big-endian 16-bit values. At 0x08A, 0x08C, 0x08E (0x0CA…): three values that fall with frequency, one per calibration point (UHF 1564, 1356, 1200; VHF 4733, 4064, 3649): most likely the modulation gain at each point (I, from the shape). **At 0x099 (0x0D9): the SCT3258's digital speaker gain (`DIGI_SPEAKER_GAIN`), not a frequency correction** (from upstream issue #391): 0x0546 (UHF) on this radio and on another, -3.6 dB. RadioFoundry once read it as a correction in Hz (bring-up session 58); the TX frequency that came out close to stock on this radio was a coincidence of this radio's reference error, and the correction is removed. Then 2000 (UHF only) and 3000, 2700, 3000, 2700 (both): not identified (squelch thresholds, I) |
 | 0x100 | 8 | The baseband's `DMR_OFFSET` field: offset 110, length 720 (I, from the field's layout and its default length), then 720 twice |
 | 0x140, 0x160, 0x180, 0x1A0 | 12 each | Three frequencies, 8 BCD digits in 10 Hz units, most significant first: 0x140 and 0x160 hold about 440.1, 400.2 and 479.9 MHz; 0x180 and 0x1A0 about 155.1, 136.2 and 173.9 MHz. Band edges and mid-band points of the calibration (I) |
-| 0x200, 0x280, 0x300, 0x380 | 121 each | One byte per MHz, 400–520 MHz (I, from the length); the values rise from table to table, so one table per TX power level (I) |
-| 0x400, 0x440, 0x480, 0x4C0 | 39 each | One byte per MHz, 136–174 MHz; one table per power level (I) |
+| 0x200–0x3FF: 0x200, 0x280, 0x300, 0x380 | 128 each | The UHF tables fill the range (from upstream issue #391). The first 121 bytes are one byte per MHz, 400–520 MHz (I); the values rise from table to table, so one table per TX power level (I). The last 7 are not identified |
+| 0x400–0x4FF: 0x400, 0x440, 0x480, 0x4C0 | 64 each | The VHF tables fill the range (from upstream issue #391). The first 39 bytes are one byte per MHz, 136–174 MHz; one table per power level (I). The rest are not identified |
 | 0x500 | 20 | Not identified |
 | 0x520 | 25 | Not identified |
 | 0x5C0 | 10 | Not identified |
 
-So the 878UVII's UHF tables are 121 bytes (the 868's are 81), and its layout differs from the 868's in the fallback.
+So the 878UVII's UHF tables are longer than the 868's 81 bytes.
 A reader must check the model before it takes a layout. (I) marks an inference from the bytes alone.
 
 ### 4.5 AT1846S setup

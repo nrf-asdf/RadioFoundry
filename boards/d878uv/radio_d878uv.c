@@ -123,12 +123,13 @@ static uint32_t tx_hz;		// the frequency of the last key-up
 
 // The reference trim (hal_radio_t.ref_trim, radio-features.md 6.1): no reference control is known (PA5 is a switch,
 // not a trim: bring-up session 58), so the AT1846S is programmed at f x (1 + trim), receive and transmit. The trim is
-// the calibration's (cal878_ref_ppb) plus the user's Freq trim
+// the user's Freq trim only. The calibration's own trim word (cal878_t.ref_trim) drives a DAC not yet identified, and
+// the value at 0x099 once taken for a correction in Hz is the baseband's speaker gain (upstream issue #391)
 static volatile int16_t trim_ppb;
 
 static uint32_t synth_hz(uint32_t hz)
 {
-	return ref_trim_tune_hz(hz, cal878_ref_ppb(d878uv_cal(), hz) + trim_ppb);
+	return ref_trim_tune_hz(hz, trim_ppb);
 }
 
 #if CONFIG_REF_TRIM
